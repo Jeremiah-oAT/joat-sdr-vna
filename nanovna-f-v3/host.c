@@ -1,0 +1,93 @@
+#include <stdio.h>
+#include <string.h>
+#include "hal.h"
+#include "ui.h"
+#include "gfx.h"
+static uint16_t fb[480][800]; static int xs,xe,ys,ye,cx,cy; static uint16_t reg; static long oob; static int shot;
+void lcd_cmd(uint16_t r){ reg=r; if(r==0x2C00){cx=xs;cy=ys;} }
+void lcd_dat(uint16_t v){
+  switch(reg){ case 0x2A00: xs=(xs&0xFF)|v<<8;break; case 0x2A01: xs=(xs&0xFF00)|v;break; case 0x2A02: xe=(xe&0xFF)|v<<8;break; case 0x2A03: xe=(xe&0xFF00)|v;break;
+   case 0x2B00: ys=(ys&0xFF)|v<<8;break; case 0x2B01: ys=(ys&0xFF00)|v;break; case 0x2B02: ye=(ye&0xFF)|v<<8;break; case 0x2B03: ye=(ye&0xFF00)|v;break;
+   case 0x2C00: if(cx<0||cx>=800||cy<0||cy>=480||cy>ye||xe>=800||ye>=480){oob++;return;} fb[cy][cx]=v; if(++cx>xe){cx=xs;cy++;} break; default: break; } }
+static void snap(const char*name){ char p[64]; snprintf(p,sizeof p,"shot%02d_%s.ppm",shot++,name); FILE*f=fopen(p,"wb"); fprintf(f,"P6\n800 480\n255\n");
+  for(int y=0;y<480;y++)for(int x=0;x<800;x++){uint16_t c=fb[y][x]; fputc((c>>11)<<3,f);fputc(((c>>5)&63)<<2,f);fputc((c&31)<<3,f);} fclose(f); }
+void delay_ms(uint32_t ms){ if(ms>=2000) snap("splash"); } uint32_t buttons(void){return 0;} void board_init(void){}
+/* fake instrument for checking the calibration maths: raw = Ed + Er*G/(1 - Es*G), with a made-up DUT */
+#include <complex.h>
+#include <math.h>
+#include <stdlib.h>
+static int dut; static unsigned f_c=146000;
+static int fake(unsigned khz,float*re,float*im){ double f=khz/146000.0;
+  double complex Ed=0.085*cexp(I*0.4*f), Es=0.12*cexp(-I*1.1*f), Er=0.92*cexp(I*(0.19+3.0*(f-1))), G;
+  if(dut==0) G=1; else if(dut==1) G=-1; else if(dut==2) G=0;
+  else { double x=khz/(double)f_c; double complex Z=42.0+I*50.0*30.0*(x-1.0/x); G=(Z-50)/(Z+50); }   /* series-resonant antenna, 42 ohm at f_c */
+  double complex m=Ed+Er*G/(1-Es*G); *re=creal(m)+((rand()%200)-100)*2e-5; *im=cimag(m)+((rand()%200)-100)*2e-5; return 0; }
+void ui_dbg(int i,float*re,float*im,unsigned*khz);
+static void sweep(void){ for(int i=0;i<51;i++) ui_sweep_step(); }
+static double worst(void){ double w=0; for(int i=0;i<51;i++){ float a,b; unsigned k; ui_dbg(i,&a,&b,&k); double g=hypot(a,b); if(g>w)w=g; } return w; }
+static unsigned char fl[32][2048]; static int fl_init;
+static const void* sptr(int s){ if(!fl_init){ memset(fl,0xFF,sizeof fl); fl_init=1; } return fl[s]; }
+static int swrite(int s,const void*b,unsigned n){ sptr(0); memset(fl[s],0xFF,2048); memcpy(fl[s],b,n); return 0; }
+static unsigned fbatt(void){ return 3890; }
+static void rep(int ev,int n){ while(n--) ui_event(ev,0,0); }
+#define PAD(c,r) 10+(c)*157+20,46+(r)*74+20
+#define SIDE(i) 700,54+(i)*70+30
+static int shots_main(void){               /* screens for the documentation: US region, live fake instrument */
+  ui_meas_hook=fake; ui_batt_hook=fbatt; ui_store_write=swrite; ui_store_ptr=sptr;
+  gfx_lcd_init(); ui_start();
+  ui_event(EV_TOUCH,PAD(1,3)); f_c=437000; dut=3; sweep();                        /* 70CM */
+  ui_event(EV_TOUCH,SIDE(3)); dut=0; ui_event(EV_OK,0,0); dut=1; ui_event(EV_OK,0,0); dut=2; ui_event(EV_OK,0,0);
+  dut=3; sweep(); ui_event(EV_TOUCH,SIDE(4)); sweep(); snap("doc_swr");
+  { double best=9; unsigned bk=0; for(int i=0;i<51;i++){ float x,y; unsigned k; ui_dbg(i,&x,&y,&k); double g=hypot(x,y); if(g<best){best=g;bk=k;} } printf("70cm best %.3f at %u\n",(1+best)/(1-best),bk); }
+  ui_event(EV_TOUCH,400,200); rep(EV_LEFT,3); sweep(); snap("doc_marker");
+  ui_event(EV_OK,0,0); ui_event(EV_OK,0,0); ui_event(EV_TOUCH,SIDE(0)); sweep(); snap("doc_smith");
+  ui_event(EV_TOUCH,SIDE(0)); ui_event(EV_TOUCH,SIDE(5)); snap("doc_home");
+  ui_event(EV_TOUCH,100,440); snap("doc_rfid"); ui_event(EV_TOUCH,400,440);
+  ui_event(EV_TOUCH,600,440); snap("doc_menu");
+  printf("shots=%d oob=%ld\n",shot,oob); return oob!=0; }
+int main(int argc,char**argv){ (void)argv; if(argc>1) return shots_main();
+  gfx_lcd_init(); ui_start(); snap("grid");
+  rep(EV_RIGHT,5); ui_event(EV_OK,0,0); snap("band_swr");           /* 20M via buttons */
+  ui_event(EV_TOUCH,700,156); snap("band_swr_scale");               /* SCALE */
+  ui_event(EV_TOUCH,700,90); snap("band_smith");                    /* VIEW -> smith */
+  ui_event(EV_TOUCH,700,156); snap("band_smith_2x");
+  ui_event(EV_TOUCH,700,296); snap("cal_step1"); rep(EV_OK,3); snap("cal_done");
+  ui_event(EV_TOUCH,700,366); snap("saved"); ui_event(EV_TOUCH,700,430); snap("grid_saved");
+  ui_event(EV_TOUCH,600,440); snap("menu"); ui_event(EV_TOUCH,100,80); snap("menu_eu"); ui_event(EV_TOUCH,500,360); snap("grid_eu"); ui_event(EV_TOUCH,600,440); ui_event(EV_TOUCH,100,80); ui_event(EV_TOUCH,500,360); /* region back to US, BACK */
+  ui_event(EV_TOUCH,100,440);                                        /* custom */
+  int k[]={0,5,1,11,0,5,10,2,14}; /* "162" NEXT "163" -> wait builds 1 6 2 . then */
+  (void)k; ui_event(EV_TOUCH,330+10,70); ui_event(EV_TOUCH,330+2*116+10,172); ui_event(EV_TOUCH,330+116+10,70); /* 1 6 2 */
+  ui_event(EV_TOUCH,330+3*116+10,274);                               /* NEXT */
+  ui_event(EV_TOUCH,330+10,70); ui_event(EV_TOUCH,330+2*116+10,172); ui_event(EV_TOUCH,330+2*116+10,70); /* 1 6 3 */
+  snap("custom"); ui_event(EV_TOUCH,330+2*116+10,380); snap("custom_band");  /* GO */
+  rep(EV_RIGHT,4); ui_event(EV_OK,0,0); ui_event(EV_TOUCH,10+4*157+20,46+4*74+20); snap("wifi58");
+  /* ---- live path with the fake instrument ---- */
+  ui_event(EV_TOUCH,700,430);                                         /* BACK to grid */
+  ui_meas_hook=fake; ui_batt_hook=fbatt; ui_store_write=swrite; ui_store_ptr=sptr;
+  ui_event(EV_TOUCH,10+0*157+20,46+1*74+20); sweep(); snap("live_20m"); ui_event(EV_TOUCH,700,430);
+  ui_event(EV_TOUCH,10+3*157+20,46+2*74+20); snap("live_2m_measuring");  /* 2M */
+  dut=3; sweep(); snap("live_2m_raw"); printf("raw antenna  max|G|=%.3f\n",worst());
+  ui_event(EV_TOUCH,700,296); snap("live_cal1"); dut=0; ui_event(EV_OK,0,0); dut=1; ui_event(EV_OK,0,0); dut=2; ui_event(EV_OK,0,0);
+  dut=2; sweep(); printf("cal: load    max|G|=%.4f (want 0)\n",worst());
+  dut=0; sweep(); { float a,b; unsigned k; ui_dbg(25,&a,&b,&k); printf("cal: open    G=(%.3f,%.3f) at %u kHz (want 1,0)\n",a,b,k); }
+  dut=1; sweep(); { float a,b; unsigned k; ui_dbg(25,&a,&b,&k); printf("cal: short   G=(%.3f,%.3f) (want -1,0)\n",a,b); }
+  dut=0; sweep(); snap("live_open_swr"); ui_event(EV_TOUCH,700,90); sweep(); snap("live_open_smith"); dut=1; sweep(); snap("live_short_smith"); dut=2; sweep(); snap("live_load_smith"); ui_event(EV_TOUCH,700,90);
+  dut=3; sweep(); snap("live_2m_cal_swr");
+  { double best=9; unsigned bk=0; for(int i=0;i<51;i++){ float a,b; unsigned k; ui_dbg(i,&a,&b,&k); double g=hypot(a,b); if(g<best){best=g;bk=k;} }
+    printf("cal: antenna best SWR %.3f at %u kHz (want 1.19 at 146000)\n",(1+best)/(1-best),bk); }
+  sweep(); sweep(); snap("live_2m_cal_swr_refreshed");
+  ui_event(EV_TOUCH,300,200); sweep(); snap("marker_touch_swr"); rep(EV_RIGHT,6); sweep(); snap("marker_buttons_swr");
+  ui_event(EV_TOUCH,700,90); sweep(); snap("marker_smith"); ui_event(EV_TOUCH,300,150); sweep(); snap("marker_smith_touch"); ui_event(EV_TOUCH,700,90);
+  ui_event(EV_OK,0,0); ui_event(EV_OK,0,0); rep(EV_LEFT,2);   /* marker off, focus back to VIEW */
+  ui_event(EV_TOUCH,700,90); sweep(); snap("live_2m_cal_smith");
+  dut=0; sweep(); dut=3; sweep(); sweep(); snap("live_2m_smith_refreshed");
+  /* persistence: save 2M, toggle region away and back (EU has other 2M edges), cal must come back from storage */
+  ui_event(EV_TOUCH,700,90); ui_event(EV_TOUCH,700,366); snap("live_saved"); ui_event(EV_TOUCH,700,430);
+  ui_event(EV_TOUCH,600,440); ui_event(EV_TOUCH,100,80); ui_event(EV_TOUCH,500,360);
+  ui_event(EV_TOUCH,10+3*157+20,46+2*74+20); dut=3; sweep(); snap("eu_2m_must_be_uncal"); ui_event(EV_TOUCH,700,430);
+  ui_event(EV_TOUCH,600,440); ui_event(EV_TOUCH,100,80); ui_event(EV_TOUCH,500,360);
+  ui_event(EV_TOUCH,10+3*157+20,46+2*74+20); dut=3; sweep(); snap("us_2m_restored");
+  { double best=9; unsigned bk=0; for(int i=0;i<51;i++){ float a2,b2; unsigned k; ui_dbg(i,&a2,&b2,&k); double g=hypot(a2,b2); if(g<best){best=g;bk=k;} }
+    printf("restored from storage: best SWR %.3f at %u kHz (want 1.19 at 146000)\n",(1+best)/(1-best),bk); }
+  ui_event(EV_TOUCH,700,430); snap("grid25"); ui_event(EV_TOUCH,100,440); snap("rfid"); ui_event(EV_TOUCH,100,200); dut=3; f_c=125; sweep(); snap("rfid_lf"); ui_event(EV_TOUCH,700,436); ui_event(EV_TOUCH,400,200); f_c=13560; sweep(); snap("rfid_nfc"); ui_event(EV_TOUCH,700,436); ui_event(EV_TOUCH,400,440); f_c=146000; ui_event(EV_TOUCH,600,440); snap("menu16"); ui_event(EV_TOUCH,500,360); ui_event(EV_TOUCH,10+0*157+20,46+3*74+20); sweep(); snap("live_315_raw");
+  printf("shots=%d oob=%ld\n",shot,oob); return oob!=0; }
