@@ -1,0 +1,107 @@
+diff --git a/ChibiOS/os/common/startup/ARMCMx/compilers/GCC/crt0_v6m.s b/ChibiOS/os/common/startup/ARMCMx/compilers/GCC/crt0_v6m.s
+index 8407445..c328ca6 100644
+--- a/ChibiOS/os/common/startup/ARMCMx/compilers/GCC/crt0_v6m.s
++++ b/ChibiOS/os/common/startup/ARMCMx/compilers/GCC/crt0_v6m.s
+@@ -159,7 +159,7 @@ msloop:
+                 cmp     r1, r2
+                 bge     endmsloop
+                 str     r0, [r1]
+-                add     r1, r1, #4
++                adds     r1, r1, #4
+                 b       msloop
+ endmsloop:
+                 /* Process Stack initialization. Note, it assumes that the
+@@ -171,7 +171,7 @@ psloop:
+                 cmp     r1, r2
+                 bge     endpsloop
+                 str     r0, [r1]
+-                add     r1, r1, #4
++                adds     r1, r1, #4
+                 b       psloop
+ endpsloop:
+ #endif
+@@ -187,8 +187,8 @@ dloop:
+                 bge     enddloop
+                 ldr     r0, [r1]
+                 str     r0, [r2]
+-                add     r1, r1, #4
+-                add     r2, r2, #4
++                adds     r1, r1, #4
++                adds     r2, r2, #4
+                 b       dloop
+ enddloop:
+ #endif
+@@ -203,7 +203,7 @@ bloop:
+                 cmp     r1, r2
+                 bge     endbloop
+                 str     r0, [r1]
+-                add     r1, r1, #4
++                adds     r1, r1, #4
+                 b       bloop
+ endbloop:
+ #endif
+@@ -225,7 +225,7 @@ initloop:
+                 bge     endinitloop
+                 ldr     r1, [r4]
+                 blx     r1
+-                add     r4, r4, #4
++                adds     r4, r4, #4
+                 b       initloop
+ endinitloop:
+ #endif
+@@ -242,7 +242,7 @@ finiloop:
+                 bge     endfiniloop
+                 ldr     r1, [r4]
+                 blx     r1
+-                add     r4, r4, #4
++                adds     r4, r4, #4
+                 b       finiloop
+ endfiniloop:
+ #endif
+diff --git a/Makefile b/Makefile
+index cd9c4ef..e9c34b5 100644
+--- a/Makefile
++++ b/Makefile
+@@ -162,7 +162,7 @@ CSRC = $(STARTUPSRC) \
+        fonts/Font7x11b.c \
+        fonts/Font11x14.c \
+        usbcfg.c \
+-       main.c common.c si5351.c tlv320aic3204.c dsp.c plot.c ui.c lcd.c data_storage.c hardware.c vna_math.c
++       main.c common.c si5351.c tlv320aic3204.c dsp.c joat_glue.c joat_ui.c joat_logo.c lcd.c data_storage.c hardware.c vna_math.c
+ 
+ # C++ sources that can be compiled in ARM or THUMB mode depending on the global
+ # setting.
+@@ -254,7 +254,7 @@ else
+  UDEFS = -DARM_MATH_CM0 -DVERSION=\"$(VERSION)\" 
+ endif
+ #Enable if use RTC and need auto select source LSE or LSI
+-UDEFS+= -DVNA_AUTO_SELECT_RTC_SOURCE
++UDEFS+= -DVNA_AUTO_SELECT_RTC_SOURCE -DJOAT_FIRMWARE $(JOAT_DEFS)
+ #Enable if install external 32.768kHz clock quartz on PC14 and PC15 pins on STM32 CPU and no VNA_AUTO_SELECT_RTC_SOURCE
+ #UDEFS+= -DVNA_USE_LSE
+ #UDEFS+= -D__VNA_Z_RENORMALIZATION__ -D__VNA_FAST_RENDER__
+diff --git a/main.c b/main.c
+index 598cb05..4d38749 100644
+--- a/main.c
++++ b/main.c
+@@ -917,7 +917,7 @@ static const marker_t def_markers[MARKERS_MAX] = {
+ };
+ 
+ // Load propeties default settings
+-static void load_default_properties(void) {
++void load_default_properties(void) {
+ //Magic add on caldata_save
+   current_props.magic             = PROPERTIES_MAGIC;
+   current_props._frequency0       =     50000;    // start =  50kHz
+@@ -3439,7 +3439,11 @@ int main(void)
+ assembly function. */
+ void HardFault_Handler(void);
+ 
++#ifdef __clang__
++void hard_fault_handler_c(uint32_t *sp);
++#else
+ void hard_fault_handler_c(uint32_t *sp) __attribute__((naked));
++#endif
+ 
+ void HardFault_Handler(void)
+ {

@@ -1,0 +1,22 @@
+#!/bin/bash
+# gcc-compatible front for clang/lld, enough for the NanoVNA-D Makefile (Cortex-M0, F072)
+# TC: folder holding libc_m0.a (built from libc_m0.c), libclang_rt_m0.a (compiler-rt builtins for thumbv6m) and include/
+TC=${TC:?set TC to the folder with libc_m0.a, libclang_rt_m0.a and include/}
+args=(); link=1; asm=0
+for a in "$@"; do
+  case "$a" in
+    -c|-S|-E|-M|-MM) link=0; args+=("$a");;
+    --specs=*|-fstack-usage|-fno-reorder-blocks|-mno-thumb-interwork|-Wa,-alms=*|-Wa,-amhls=*|-falign-functions=*|-fno-inline-small-functions|-mthumb-interwork) ;;
+    -fsingle-precision-constant) args+=("-cl-single-precision-constant");;
+    -ffast-math) args+=("-ffast-math" "-fno-finite-math-only");;
+    -O2|-O3|-Os) args+=("-Oz");;
+    -nostartfiles|-lm|-lc|-lnosys|-lgcc) ;;
+    -Wl,*) args+=("$a");;
+    *) args+=("$a");;
+  esac
+done
+if [ $link = 1 ]; then
+  exec clang-18 --target=thumbv6m-none-eabi -mfloat-abi=soft -fuse-ld=lld -nostdlib -Wno-unused-command-line-argument "${args[@]}" $TC/libc_m0.a $TC/libclang_rt_m0.a
+else
+  exec clang-18 --target=thumbv6m-none-eabi -mfloat-abi=soft -ffreestanding -fno-unwind-tables -fno-asynchronous-unwind-tables -isystem $TC/include -Wno-unknown-warning-option -Wno-unused-command-line-argument "${args[@]}"
+fi
