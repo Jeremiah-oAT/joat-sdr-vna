@@ -1,5 +1,5 @@
 ENTRY(Reset_Handler)
-MEMORY { FLASH (rx): ORIGIN = 0x08010000, LENGTH = 960K
+MEMORY { FLASH (rx): ORIGIN = 0x08010000, LENGTH = 368K   /* up to 0x0806C000, where settings storage starts */
          RAM (rwx): ORIGIN = 0x20000000, LENGTH = 64K }   /* stay inside the non-extended SRAM */
 _estack = ORIGIN(RAM)+LENGTH(RAM);
 SECTIONS {

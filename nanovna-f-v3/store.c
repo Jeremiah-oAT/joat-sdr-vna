@@ -11,10 +11,12 @@
 #define SECT 0x800u
 #define NSLOT 32
 static int wait(void){ for(uint32_t t=4000000;t;t--){ uint32_t s=R32(FL+0x0C); if(!(s&1u)){ int e=(s&(1u<<2))?2:(s&(1u<<4))?3:0; R32(FL+0x0C)=(1u<<2)|(1u<<4)|(1u<<5); return e; } } return 4; }
-const void* store_ptr(int slot){ return (slot<0||slot>=NSLOT)?0:(const void*)(BASE+(uint32_t)slot*SECT); }
+#define NSLOT2 8                 /* slots 32..39 live just below, 0x0806C000..0x0806FFFF (also never used by stock) */
+static uint32_t slot_addr(int slot){ return slot<NSLOT?BASE+(uint32_t)slot*SECT:BASE-NSLOT2*SECT+(uint32_t)(slot-NSLOT)*SECT; }
+const void* store_ptr(int slot){ return (slot<0||slot>=NSLOT+NSLOT2)?0:(const void*)slot_addr(slot); }
 int store_write(int slot,const void*buf,unsigned len){      /* 0 ok, 1 bad request, 2 program error, 3 write-protected, 4 timeout, 5 verify failed */
-  if(slot<0||slot>=NSLOT||len>SECT||!buf) return 1;
-  uint32_t a=BASE+(uint32_t)slot*SECT; if(a<BASE||a+SECT>BASE+NSLOT*SECT) return 1;
+  if(slot<0||slot>=NSLOT+NSLOT2||len>SECT||!buf) return 1;
+  uint32_t a=slot_addr(slot); if(a<BASE-NSLOT2*SECT||a+SECT>BASE+NSLOT*SECT) return 1;
   const uint8_t*s=buf; int e;
   R32(0x40021000u)|=1u;                                     /* internal oscillator must be running for flash work */
   R32(FL+0x04)=0x45670123u; R32(FL+0x04)=0xCDEF89ABu;

@@ -22,8 +22,8 @@ const char *(*ui_rfdrv_hook)(int press);  /* Menu slot 5: RF driver override; re
 static int rf_on;
 int ui_rx_mode;                           /* receiver test: the board code draws the chart area; SCALE button = gain select */
 typedef struct { const char*name; const char*sub; uint32_t f0,f1; } band_t;   /* kHz */
-#define NPAD 25                              /* band pads on the home grid */
-#define NBANDS 28                            /* + three RFID bands, reached through the RFID / NFC button */
+#define RFID0 25                             /* bands 25..27 = the RFID / NFC group */
+#define NBANDS 30                            /* 0..24 original pads, 25..27 RFID, 28 VHF, 29 UHF; NBANDS = custom range */
 #define NREGION 2
 static int region;            /* 0 = US (ITU region 2), 1 = EU (IARU region 1 general plan; some countries differ) */
 static const char*region_name[NREGION]={"US","EU"};
@@ -34,14 +34,16 @@ static const band_t bands_r[NREGION][NBANDS]={
  {"10M","28.0-29.7",28000,29700},{"6M","50-54",50000,54000},{"AIRBAND","118-137",118000,137000},{"2M","144-148",144000,148000},{"MARINE","156-162",156000,162025},
  {"315 MHZ","314-316",314000,316000},{"70CM","420-450",420000,450000},{"ISM 433","433-435",433050,434790},{"GMRS/FRS","462-468",462500,467750},{"MESHTASTIC","902-928",902000,928000},
  {"ADS-B","1090",1088000,1092000},{"23CM","1240-1300",1240000,1300000},{"GPS L1","1575.42",1565000,1586000},{"WIFI 2.4G","2.4-2.5 GHZ",2400000,2500000},{"WIFI 5.8G","5.7-5.9 GHZ",5725000,5875000},
- {"LF RFID","125 / 134 KHZ",100,150},{"NFC / HF","13.56 MHZ",13553,13567},{"UHF RFID","902-928 MHZ",902000,928000}},
+ {"LF RFID","125 / 134 KHZ",100,150},{"NFC / HF","13.56 MHZ",13553,13567},{"UHF RFID","902-928 MHZ",902000,928000},
+ {"VHF","136-174",136000,174000},{"UHF","400-480",400000,480000}},
  {
  {"160M","1.81-2.0",1810,2000},{"80M","3.5-3.8",3500,3800},{"60M","5.35-5.37",5351,5367},{"40M","7.0-7.2",7000,7200},{"30M","10.1-10.15",10100,10150},
  {"20M","14.0-14.35",14000,14350},{"17M","18.07-18.17",18068,18168},{"15M","21.0-21.45",21000,21450},{"12M","24.89-24.99",24890,24990},{"CB 11M","26.97-27.41",26965,27405},
  {"10M","28.0-29.7",28000,29700},{"6M","50-52",50000,52000},{"AIRBAND","118-137",118000,137000},{"2M","144-146",144000,146000},{"MARINE","156-162",156000,162025},
  {"315 MHZ","314-316",314000,316000},{"70CM","430-440",430000,440000},{"ISM 433","433-435",433050,434790},{"PMR446","446.0-446.2",446000,446200},{"MESHTASTIC","863-870",863000,870000},
  {"ADS-B","1090",1088000,1092000},{"23CM","1240-1300",1240000,1300000},{"GPS L1","1575.42",1565000,1586000},{"WIFI 2.4G","2.4-2.5 GHZ",2400000,2500000},{"WIFI 5.8G","5.7-5.9 GHZ",5725000,5875000},
- {"LF RFID","125 / 134 KHZ",100,150},{"NFC / HF","13.56 MHZ",13553,13567},{"UHF RFID","865-868 MHZ",865000,868000}}};
+ {"LF RFID","125 / 134 KHZ",100,150},{"NFC / HF","13.56 MHZ",13553,13567},{"UHF RFID","865-868 MHZ",865000,868000},
+ {"VHF","136-174",136000,174000},{"UHF","400-480",400000,480000}}};
 #define bands bands_r[region]
 typedef struct { uint8_t view, swr_i, smith_i, cal_done, saved; } bstate_t;
 static bstate_t bst[NBANDS+1];
@@ -75,19 +77,34 @@ static void splash(void){
   gfx_fill(0,0,LCD_W,LCD_H,BG);
   logo(logo_joat,logo_joat_n,72,6); logo(logo_sdr,logo_sdr_n,130,200);
   const char*t="ANTENNA ANALYZER"; gfx_text((LCD_W-gfx_textw(t,3))/2,410,t,3,ACC,BG);
-  const char*v="NANOVNA-F V3  -  V1.0"; gfx_text((LCD_W-gfx_textw(v,2))/2,448,v,2,DIM,BG); }
-/* ---------- band grid ---------- */
+  const char*v="NANOVNA-F V3  -  V1.1"; gfx_text((LCD_W-gfx_textw(v,2))/2,448,v,2,DIM,BG); }
+/* ---------- band grid: two pages of pads, then < CUSTOM MENU > along the bottom ---------- */
+#define P_RFID (-1)
+static const int8_t page_list[2][20]={
+  { 13,16,28,29,5,  19,18,15,17,P_RFID,  23,24,22,20,12,  14,9 },        /* 2M 70CM VHF UHF 20M / MESH GMRS 315 433 RFID / WIFI WIFI GPS ADS-B AIR / MARINE CB */
+  { 0,1,2,3,4,  6,7,8,10,11,  21 } };                                   /* 160 80 60 40 30 / 17 15 12 10 6 / 23CM */
+static const uint8_t page_n[2]={17,11};
+static int pg;
+#define NPG (page_n[pg])
 static rect_t grid_rect(int i){
-  if(i<NPAD){ rect_t r={(int16_t)(10+(i%5)*157),(int16_t)(46+(i/5)*74),149,68}; return r; }
-  if(i==NPAD){ rect_t r={10,418,228,54}; return r; }                 /* RFID / NFC */
-  if(i==NPAD+1){ rect_t r={246,418,306,54}; return r; }              /* CUSTOM FREQUENCY */
-  rect_t r={560,418,230,54}; return r; }
+  if(i<NPG){ rect_t r={(int16_t)(10+(i%5)*157),(int16_t)(46+(i/5)*92),149,84}; return r; }
+  i-=NPG;
+  if(i==0){ rect_t r={10,418,110,54}; return r; }                    /* < */
+  if(i==1){ rect_t r={128,418,320,54}; return r; }                   /* CUSTOM FREQ */
+  if(i==2){ rect_t r={456,418,216,54}; return r; }                   /* MENU */
+  rect_t r={680,418,110,54}; return r; }                             /* > */
 static void grid_item(int i){
-  if(i<NPAD) button(grid_rect(i),bands[i].name,bands[i].sub,gfx_textw(bands[i].name,3)<=140?3:2,i==focus,bst[i].saved);
-  else button(grid_rect(i),i==NPAD?"RFID / NFC":i==NPAD+1?"CUSTOM FREQ":"MENU",0,3,i==focus,i==NPAD&&(bst[NPAD].saved||bst[NPAD+1].saved||bst[NPAD+2].saved)); }
+  if(i<NPG){ int k=page_list[pg][i];
+    if(k==P_RFID) button(grid_rect(i),"RFID / NFC","LF HF UHF",2,i==focus,bst[RFID0].saved||bst[RFID0+1].saved||bst[RFID0+2].saved);
+    else button(grid_rect(i),bands[k].name,bands[k].sub,gfx_textw(bands[k].name,3)<=140?3:2,i==focus,bst[k].saved);
+    return; }
+  int j=i-NPG; button(grid_rect(i),j==0?"<":j==1?"CUSTOM FREQ":j==2?"MENU":">",0,3,i==focus,0); }
+static int grid_pos(int band){               /* finds a band's page and position; sets pg; -1 if not on a page */
+  for(int p=0;p<2;p++) for(int i=0;i<page_n[p];i++) if(page_list[p][i]==band){ pg=p; return i; }
+  return -1; }
 /* ---------- RFID / NFC group: three bands behind one home-screen button ---------- */
 static rect_t rfid_rect(int i){ if(i<3){ rect_t r={(int16_t)(10+i*263),110,254,200}; return r; } rect_t r={10,418,780,54}; return r; }
-static void rfid_item(int i){ if(i<3) button(rfid_rect(i),bands[NPAD+i].name,bands[NPAD+i].sub,3,i==focus,bst[NPAD+i].saved); else button(rfid_rect(i),"BACK",0,3,i==focus,0); }
+static void rfid_item(int i){ if(i<3) button(rfid_rect(i),bands[RFID0+i].name,bands[RFID0+i].sub,3,i==focus,bst[RFID0+i].saved); else button(rfid_rect(i),"BACK",0,3,i==focus,0); }
 static void rfid_draw(void){ gfx_fill(0,0,LCD_W,LCD_H,BG); gfx_text(10,10,"RFID / NFC",3,ACC,BG); gfx_text(10,60,"PICK THE TAG FAMILY YOUR ANTENNA OR COIL IS FOR",2,DIM,BG);
   gfx_text(10,340,"LF IS BELOW THE RATED 1 MHZ RANGE - TREAT READINGS AS A GUIDE",2,DIM,BG);
   for(int i=0;i<4;i++) rfid_item(i); }
@@ -105,7 +122,8 @@ static void grid_draw(void){
   gfx_fill(0,0,LCD_W,LCD_H,BG); gfx_text(10,10,"JOAT SDR",3,ACC,BG);
   { char t[16]; char*e=put_s(t,"REGION "); e=put_s(e,region_name[region]); *e=0; gfx_text(190,14,t,2,BANDC,BG); }
   gfx_fill(330,16,12,12,ACC); gfx_text(350,14,"= SAVED CAL",2,DIM,BG); batt_draw();
-  for(int i=0;i<NPAD+3;i++) grid_item(i); }
+  { char t[12]; char*e=put_s(t,"PAGE "); e=put_u(e,(uint32_t)pg+1); e=put_s(e,"/2"); *e=0; gfx_text(520,14,t,2,DIM,BG); }
+  for(int i=0;i<NPG+4;i++) grid_item(i); }
 /* ---------- band screen ---------- */
 #define NPT 51
 #ifndef DEMO_POS
@@ -252,8 +270,9 @@ typedef struct { uint32_t magic, sw0, sw1; uint8_t npt, view, swr_i, smith_i, ca
 typedef struct { uint32_t magic; uint8_t region, wide, pad[2]; uint32_t sum; } set_t;
 static uint32_t csum(const void*p,unsigned n){ const uint8_t*b=p; uint32_t s=0x1234u; while(n--) s=s*31u+*b++; return s; }
 static rec_t rec;
+static int bslot(int i){ return i<28?i:i==NBANDS?28:32+(i-28); }   /* storage slot: old bands keep theirs, custom stays 28, VHF/UHF get 32/33 */
 static void band_load(int i){               /* take the stored record if it was made for exactly this sweep range */
-  if(!ui_store_ptr) return; const rec_t*r=ui_store_ptr(i); if(!r||r->magic!=REC_MAGIC||r->npt!=NPT||r->sum!=csum(r,sizeof(rec_t)-4)) return;
+  if(!ui_store_ptr) return; const rec_t*r=ui_store_ptr(bslot(i)); if(!r||r->magic!=REC_MAGIC||r->npt!=NPT||r->sum!=csum(r,sizeof(rec_t)-4)) return;
   sweep_range(i); if(r->sw0!=sw0||r->sw1!=sw1) return;
   bst[i].view=r->view&1; bst[i].swr_i=r->swr_i&3; bst[i].smith_i=r->smith_i<3?r->smith_i:0; bst[i].cal_done=r->cal?1:0; bst[i].saved=1;
   if(r->cal) for(int k=0;k<3;k++) for(int p=0;p<NPT;p++){ calv[i][k][p][0]=r->c[k][p][0]; calv[i][k][p][1]=r->c[k][p][1]; } }
@@ -263,7 +282,7 @@ static int band_save(int i){                /* 0 = written and verified */
   for(unsigned k=0;k<sizeof rec;k++) ((uint8_t*)&rec)[k]=0;
   rec.magic=REC_MAGIC; rec.sw0=sw0; rec.sw1=sw1; rec.npt=NPT; rec.view=bst[i].view; rec.swr_i=bst[i].swr_i; rec.smith_i=bst[i].smith_i; rec.cal=bst[i].cal_done;
   if(rec.cal) for(int k=0;k<3;k++) for(int p=0;p<NPT;p++){ rec.c[k][p][0]=calv[i][k][p][0]; rec.c[k][p][1]=calv[i][k][p][1]; }
-  rec.sum=csum(&rec,sizeof rec-4); return ui_store_write(i,&rec,sizeof rec); }
+  rec.sum=csum(&rec,sizeof rec-4); return ui_store_write(bslot(i),&rec,sizeof rec); }
 static void set_save(void){ if(!ui_store_write) return; set_t s={SET_MAGIC,(uint8_t)region,(uint8_t)wide,{(uint8_t)avg_i,(uint8_t)bright},0}; s.sum=csum(&s,sizeof s-4); ui_store_write(30,&s,sizeof s); }
 static void set_load(void){ if(!ui_store_ptr) return; const set_t*s=ui_store_ptr(30); if(!s||s->magic!=SET_MAGIC||s->sum!=csum(s,sizeof(set_t)-4)) return;
   region=s->region<NREGION?s->region:0; wide=s->wide?1:0; avg_i=s->pad[0]<3?s->pad[0]:0; bright=(s->pad[1]>=1&&s->pad[1]<=5)?s->pad[1]:5; }
@@ -287,7 +306,7 @@ static int parse_khz(const char*s,uint32_t*out){ uint32_t ip=0,fp=0,fd=0; int do
   for(;*s;s++,n++){ if(*s=='.'){ if(dot)return 0; dot=1; } else if(dot){ if(fd<3){fp=fp*10+(*s-'0');fd++;} } else { ip=ip*10+(*s-'0'); if(ip>7000)return 0; } }
   if(!n) return 0; while(fd<3){fp*=10;fd++;} *out=ip*1000+fp; return 1; }
 /* ---------- navigation ---------- */
-static int nitems(void){ return screen==S_GRID?NPAD+3:screen==S_BAND?6:screen==S_MENU?NMENU:screen==S_RFID?4:16; }
+static int nitems(void){ return screen==S_GRID?NPG+4:screen==S_BAND?6:screen==S_MENU?NMENU:screen==S_RFID?4:16; }
 static rect_t item_rect(int i){ return screen==S_GRID?grid_rect(i):screen==S_BAND?side_rect(i):screen==S_MENU?menu_rect(i):screen==S_RFID?rfid_rect(i):key_rect(i); }
 static void item_draw(int i){ if(screen==S_GRID)grid_item(i); else if(screen==S_BAND)side_item(i); else if(screen==S_MENU)menu_item(i); else if(screen==S_RFID)rfid_item(i); else button(key_rect(i),key_lbl[i],0,3,i==focus,0); }
 static void go(int s,int f){ screen=s; focus=f; cal_step=0; mk_mode=0;
@@ -295,8 +314,14 @@ static void go(int s,int f){ screen=s; focus=f; cal_step=0; mk_mode=0;
   rf_on=ui_meas_hook&&s==S_BAND&&sw0>=50u; meas_err=0;
   if(ui_rf_hook&&!rf_on) ui_rf_hook(0); if(s==S_GRID)grid_draw(); else if(s==S_BAND)band_draw(); else if(s==S_MENU)menu_draw(); else if(s==S_RFID)rfid_draw(); else custom_draw(); }
 static void activate(int i){ bstate_t*s=&bst[cur];
-  if(screen==S_GRID){ if(i<NPAD){cur=i;go(S_BAND,0);} else if(i==NPAD) go(S_RFID,0); else if(i==NPAD+1){ fld[0][0]=fld[1][0]=0; fsel=0; go(S_CUSTOM,0);} else go(S_MENU,0); return; }
-  if(screen==S_RFID){ if(i<3){ cur=NPAD+i; go(S_BAND,0); } else go(S_GRID,NPAD); return; }
+  if(screen==S_GRID){
+    if(i<NPG){ int k=page_list[pg][i]; if(k==P_RFID) go(S_RFID,0); else { cur=k; go(S_BAND,0); } return; }
+    int j=i-NPG;
+    if(j==0||j==3){ pg^=1; go(S_GRID,NPG+j); }                        /* < and > flip the page; focus stays on the arrow */
+    else if(j==1){ fld[0][0]=fld[1][0]=0; fsel=0; go(S_CUSTOM,0); }
+    else go(S_MENU,0);
+    return; }
+  if(screen==S_RFID){ if(i<3){ cur=RFID0+i; go(S_BAND,0); } else { int p=grid_pos(P_RFID); go(S_GRID,p); } return; }
   if(screen==S_BAND){
     if(i==0){ s->view^=1; chart(); side_item(0); side_item(1); }
     else if(i==1){ if(s->view&&!ui_rx_mode) s->smith_i=(s->smith_i+1)%3; else s->swr_i=(s->swr_i+1)%4; chart(); side_item(1); }
@@ -309,16 +334,17 @@ static void activate(int i){ bstate_t*s=&bst[cur];
     else if(i==4){
       static int armed, armed_band;
       if(ui_store_write&&s->saved&&!(armed&&armed_band==cur)){ armed=1; armed_band=cur; toast("SAVED. PRESS AGAIN TO CLEAR IT",WARN); return; }
-      if(ui_store_write&&s->saved){ static const uint32_t zero=0; armed=0; int e=ui_store_write(cur,&zero,4);
+      if(ui_store_write&&s->saved){ static const uint32_t zero=0; armed=0; int e=ui_store_write(bslot(cur),&zero,4);
         if(!e){ s->saved=0; s->cal_done=0; mk_mode=0; side_item(2); sw_i=0; band_header(); } toast(e?"CLEAR FAILED":"CAL FOR THIS BAND CLEARED",e?WARN:ACC); return; }
       armed=0;
       if(!ui_store_write){ s->saved=s->cal_done; band_header(); toast(s->cal_done?"SAVED: CAL + VIEW SETTINGS":"SAVED VIEW - NO CAL YET",ACC); }
       else { int e=band_save(cur); sweep_range(cur); sw_i=0; s->saved=!e; band_header();
         if(e){ char t[32]; char*q=put_s(t,"SAVE FAILED - CODE "); q=put_u(q,(uint32_t)e); *q=0; toast(t,WARN); }
         else toast(s->cal_done?"SAVED - KEPT AFTER POWER OFF":"SAVED VIEW - NO CAL YET",ACC); } }
-    else if(cur>=NPAD&&cur<NBANDS) go(S_RFID,cur-NPAD); else go(S_GRID,cur<NPAD?cur:NPAD+1);
+    else if(cur>=RFID0&&cur<RFID0+3) go(S_RFID,cur-RFID0);
+    else { int p=cur<NBANDS?grid_pos(cur):-1; go(S_GRID,p>=0?p:NPG+1); }
     return; }
-  if(screen==S_MENU){ if(i==NMENU-1){ go(S_GRID,NPAD+2); return; }
+  if(screen==S_MENU){ if(i==NMENU-1){ go(S_GRID,NPG+2); return; }
     gfx_fill(10,408,780,62,BG);
     if(i==0){ int old=region; region=(region+1)%NREGION;
       for(int k=0;k<NBANDS;k++) if(bands_r[old][k].f0!=bands[k].f0||bands_r[old][k].f1!=bands[k].f1){ bst[k].cal_done=0; bst[k].saved=0; }   /* a cal only fits the range it was made for */
@@ -333,15 +359,15 @@ static void activate(int i){ bstate_t*s=&bst[cur];
     else if(i==1){ static int armed; int n=0; for(int k=0;k<=NBANDS;k++) n+=bst[k].saved;
       if(!armed){ armed=1; char t[40]; char*q=put_u(t,(uint32_t)n); q=put_s(q," SAVED - PRESS AGAIN TO CLEAR ALL"); *q=0; gfx_text(14,426,t,3,WARN,BG); return; }
       armed=0; static const uint32_t zero=0; int e=0;
-      for(int k=0;k<=NBANDS;k++){ if(bst[k].saved&&ui_store_write) e|=ui_store_write(k,&zero,4); bst[k].cal_done=0; bst[k].saved=0; }
+      for(int k=0;k<=NBANDS;k++){ if(bst[k].saved&&ui_store_write) e|=ui_store_write(bslot(k),&zero,4); bst[k].cal_done=0; bst[k].saved=0; }
       gfx_text(14,426,e?"CLEAR FAILED":"ALL CALIBRATIONS CLEARED",3,e?WARN:ACC,BG); }
     else if(i==7&&ui_diag_hook){ ui_diag_hook(); menu_draw(); }
-    else gfx_text(14,426,i==7?(ui_about_text?ui_about_text:"JOAT SDR V1.0 - J0AT.COM"):"COMING IN THE NEXT BUILD",3,i==7?ACC:WARN,BG);
+    else gfx_text(14,426,i==7?(ui_about_text?ui_about_text:"JOAT SDR V1.1 - J0AT.COM"):"COMING IN THE NEXT BUILD",3,i==7?ACC:WARN,BG);
     return; }
   /* custom keypad */
   char*f=fld[fsel]; int n=0; while(f[n])n++; const char*k=key_lbl[i];
   if(i==3){ if(n)f[n-1]=0; } else if(i==7){ f[0]=0; } else if(i==11){ fsel^=1; }
-  else if(i==15){ go(S_GRID,NPAD+1); return; }
+  else if(i==15){ go(S_GRID,NPG+1); return; }
   else if(i==14){ uint32_t a,b; if(parse_khz(fld[0],&a)&&parse_khz(fld[1],&b)&&a>=100&&b<=6300000&&a<b){ custom.f0=a; custom.f1=b; cur=NBANDS; bst[NBANDS]=(bstate_t){0}; bst[NBANDS].swr_i=ui_rx_mode?0:SWR_DEFAULT; band_load(NBANDS); go(S_BAND,0); return; }
     gfx_fill(10,420,310,50,BG); gfx_text(14,430,"CHECK START/STOP",2,WARN,BG); return; }
   else if(n<8){ f[n]=k[0]; f[n+1]=0; }

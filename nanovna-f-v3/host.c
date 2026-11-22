@@ -30,19 +30,20 @@ static const void* sptr(int s){ if(!fl_init){ memset(fl,0xFF,sizeof fl); fl_init
 static int swrite(int s,const void*b,unsigned n){ sptr(0); memset(fl[s],0xFF,2048); memcpy(fl[s],b,n); return 0; }
 static unsigned fbatt(void){ return 3890; }
 static void rep(int ev,int n){ while(n--) ui_event(ev,0,0); }
-#define PAD(c,r) 10+(c)*157+20,46+(r)*74+20
+#define PAD(c,r) 10+(c)*157+20,46+(r)*92+20
 #define SIDE(i) 700,54+(i)*70+30
 static int shots_main(void){               /* screens for the documentation: US region, live fake instrument */
   ui_meas_hook=fake; ui_batt_hook=fbatt; ui_store_write=swrite; ui_store_ptr=sptr;
   gfx_lcd_init(); ui_start();
-  ui_event(EV_TOUCH,PAD(1,3)); f_c=437000; dut=3; sweep();                        /* 70CM */
+  snap("doc_page1"); ui_event(EV_TOUCH,740,440); snap("doc_page2"); ui_event(EV_TOUCH,60,440);
+  ui_event(EV_TOUCH,PAD(1,0)); f_c=437000; dut=3; sweep();                        /* 70CM */
   ui_event(EV_TOUCH,SIDE(3)); dut=0; ui_event(EV_OK,0,0); dut=1; ui_event(EV_OK,0,0); dut=2; ui_event(EV_OK,0,0);
   dut=3; sweep(); ui_event(EV_TOUCH,SIDE(4)); sweep(); snap("doc_swr");
   { double best=9; unsigned bk=0; for(int i=0;i<51;i++){ float x,y; unsigned k; ui_dbg(i,&x,&y,&k); double g=hypot(x,y); if(g<best){best=g;bk=k;} } printf("70cm best %.3f at %u\n",(1+best)/(1-best),bk); }
   ui_event(EV_TOUCH,400,200); rep(EV_LEFT,3); sweep(); snap("doc_marker");
   ui_event(EV_OK,0,0); ui_event(EV_OK,0,0); ui_event(EV_TOUCH,SIDE(0)); sweep(); snap("doc_smith");
   ui_event(EV_TOUCH,SIDE(0)); ui_event(EV_TOUCH,SIDE(5)); snap("doc_home");
-  ui_event(EV_TOUCH,100,440); snap("doc_rfid"); ui_event(EV_TOUCH,400,440);
+  ui_event(EV_TOUCH,PAD(4,1)); snap("doc_rfid"); ui_event(EV_TOUCH,400,440); snap("doc_back_from_rfid");
   ui_event(EV_TOUCH,600,440); snap("doc_menu");
   printf("shots=%d oob=%ld\n",shot,oob); return oob!=0; }
 int main(int argc,char**argv){ (void)argv; if(argc>1) return shots_main();
