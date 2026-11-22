@@ -25,7 +25,7 @@ static int fake(unsigned khz,float*re,float*im){ double f=khz/146000.0;
 void ui_dbg(int i,float*re,float*im,unsigned*khz);
 static void sweep(void){ for(int i=0;i<51;i++) ui_sweep_step(); }
 static double worst(void){ double w=0; for(int i=0;i<51;i++){ float a,b; unsigned k; ui_dbg(i,&a,&b,&k); double g=hypot(a,b); if(g>w)w=g; } return w; }
-static unsigned char fl[32][2048]; static int fl_init;
+static unsigned char fl[40][2048]; static int fl_init;
 static const void* sptr(int s){ if(!fl_init){ memset(fl,0xFF,sizeof fl); fl_init=1; } return fl[s]; }
 static int swrite(int s,const void*b,unsigned n){ sptr(0); memset(fl[s],0xFF,2048); memcpy(fl[s],b,n); return 0; }
 static unsigned fbatt(void){ return 3890; }
@@ -43,7 +43,7 @@ static int shots_main(void){               /* screens for the documentation: US 
   ui_event(EV_TOUCH,400,200); rep(EV_LEFT,3); sweep(); snap("doc_marker");
   ui_event(EV_OK,0,0); ui_event(EV_OK,0,0); ui_event(EV_TOUCH,SIDE(0)); sweep(); snap("doc_smith");
   ui_event(EV_TOUCH,SIDE(0)); ui_event(EV_TOUCH,SIDE(5)); snap("doc_home");
-  ui_event(EV_TOUCH,PAD(4,1)); snap("doc_rfid"); ui_event(EV_TOUCH,400,440); snap("doc_back_from_rfid");
+  ui_event(EV_TOUCH,PAD(4,1)); snap("doc_rfid"); ui_event(EV_TOUCH,400,440); snap("doc_back_from_rfid"); ui_event(EV_TOUCH,PAD(0,1)); snap("doc_mesh"); ui_event(EV_TOUCH,600,200); dut=3; f_c=866000; sweep(); snap("doc_mesh_eu"); ui_event(EV_TOUCH,SIDE(5)); snap("doc_back_mesh"); ui_event(EV_TOUCH,400,440);
   ui_event(EV_TOUCH,600,440); snap("doc_menu");
   printf("shots=%d oob=%ld\n",shot,oob); return oob!=0; }
 int main(int argc,char**argv){ (void)argv; if(argc>1) return shots_main();

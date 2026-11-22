@@ -70,7 +70,7 @@ static const char* rfdrv(int press){
 static char* put_h4(char*p,unsigned v){ for(int i=12;i>=0;i-=4){ unsigned d=(v>>i)&15u; *p++=(char)(d<10?'0'+d:'A'+d-10); } return p; }
 static void diag(void){
   char t[64]; char*e;
-  gfx_fill(0,0,LCD_W,LCD_H,BG); gfx_text(20,14,"JOAT SDR - V1.1 DIAGNOSTICS",3,ACC,BG);
+  gfx_fill(0,0,LCD_W,LCD_H,BG); gfx_text(20,14,"JOAT SDR - V1.2 DIAGNOSTICS",3,ACC,BG);
   e=put_s(t,"STRAP PC12   PULL-DOWN "); e=put_i(e,rf_strap_pd()); e=put_s(e,"   PULL-UP "); e=put_i(e,rf_strap_pu()); *e=0; gfx_text(20,70,t,3,TXT,BG);
   e=put_s(t,"DRIVER IN USE  "); e=put_s(e,rf_strap()?"LMX2572":"MAX2870"); e=put_s(e,drv_mode<0?"  (AUTO)":"  (FORCED)"); *e=0; gfx_text(20,110,t,3,TXT,BG);
   if(rf_strap()){ unsigned a=rf_lmx_readback(1,44), b=rf_lmx_readback(2,44), c=rf_lmx_readback(1,125);

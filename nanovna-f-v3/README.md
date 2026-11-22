@@ -1,6 +1,6 @@
 # JoAT SDR antenna tuner firmware for the NanoVNA-F V3
 
-Version 1.1. A replacement firmware that turns the NanoVNA-F V3 into a simple antenna tuner:
+Version 1.2. A replacement firmware that turns the NanoVNA-F V3 into a simple antenna tuner:
 pick a band, calibrate once, read SWR and impedance.
 
 **Tested on:** NanoVNA-F V3, hardware Rev.D (LMX2572 synthesizers), stock firmware 0.6.0.
@@ -17,7 +17,8 @@ This is not made or supported by the NanoVNA-F manufacturer. Use at your own ris
 
 - Two pages of band pads: the popular bands on page 1 (2 m, 70 cm, VHF, UHF, 20 m, Meshtastic, GMRS/FRS, 315 and 433 MHz,
   RFID / NFC, Wi-Fi, GPS, ADS-B, airband, marine, CB) and the other HF bands plus 23 cm on page 2, plus a custom frequency range
-- US and EU band edges (Menu > Region), including region-specific Meshtastic
+- US and EU band edges (Menu > Region). The Meshtastic pad offers MESH US (902-928 MHz) and MESH EU (863-870 MHz)
+  side by side whatever the region, each with its own calibration
 - SWR chart or Smith chart per band, with selectable scale
 - Open / short / load calibration per band, saved in the unit (survives power-off and firmware updates)
 - Sweep margin beyond the band edges (normal or wide) so an off-tune antenna is still visible, with a
