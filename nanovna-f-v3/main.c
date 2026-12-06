@@ -58,11 +58,17 @@ static int map_touch(int*x,int*y){ int rx,ry; if(!cal_ok||!touch_raw(&rx,&ry)) r
 static unsigned last_khz; static int last_err;
 static int rf_off(unsigned khz){ last_khz=0; return rf_carrier(khz); }      /* UI calls this with 0 when a band screen closes */
 static int meas(unsigned khz,float*re,float*im){                             /* tune, let the synthesizers settle, take one reading */
-  unsigned d=khz>last_khz?khz-last_khz:last_khz-khz; int first=!last_khz||d>2000u;
+  unsigned d=khz>last_khz?khz-last_khz:last_khz-khz; int first=!last_khz||khz<last_khz||d>50000u;   /* long wait only when jumping back to the start or a big step (was: any step over 2 MHz, which slowed every point on wide bands) */
   if(!rf_carrier(khz)) return 9;
-  last_khz=khz; delay_ms(first?12:3);
-  int e=rx_ratio(re,im); if(e==3) e=0;                                       /* clipping is not fatal */
+  int fast=ui_fast(); last_khz=khz; delay_ms(first?12:fast?1:3);
+  int e=rx_ratio_n(re,im,fast); if(e==3) e=0;                                       /* clipping is not fatal */
   last_err=e; return e; }
+static int scan_meas(unsigned khz,int side,int gain,float*db){   /* side 0: LO above (f + 44.99 MHz), 1: LO below */
+  static unsigned last; unsigned lo=side?khz-44990u:khz+44990u;
+  rf_gain(gain); if(!rf_listen(lo)) return 9;
+  unsigned d=lo>last?lo-last:last-lo; last=lo; delay_ms(d>20000u?10:3);
+  last_khz=0;                                                 /* the VNA screens must re-tune from scratch afterwards */
+  return rx_power(db); }
 static int drv_mode=-1;
 static const char* rfdrv(int press){
   if(press){ drv_mode=drv_mode<0?1:drv_mode==1?0:-1; rf_off(0); rf_init(drv_mode); }
@@ -70,7 +76,7 @@ static const char* rfdrv(int press){
 static char* put_h4(char*p,unsigned v){ for(int i=12;i>=0;i-=4){ unsigned d=(v>>i)&15u; *p++=(char)(d<10?'0'+d:'A'+d-10); } return p; }
 static void diag(void){
   char t[64]; char*e;
-  gfx_fill(0,0,LCD_W,LCD_H,BG); gfx_text(20,14,"JOAT SDR - V1.2 DIAGNOSTICS",3,ACC,BG);
+  gfx_fill(0,0,LCD_W,LCD_H,BG); gfx_text(20,14,"JOAT SDR - V1.3 DIAGNOSTICS",3,ACC,BG);
   e=put_s(t,"STRAP PC12   PULL-DOWN "); e=put_i(e,rf_strap_pd()); e=put_s(e,"   PULL-UP "); e=put_i(e,rf_strap_pu()); *e=0; gfx_text(20,70,t,3,TXT,BG);
   e=put_s(t,"DRIVER IN USE  "); e=put_s(e,rf_strap()?"LMX2572":"MAX2870"); e=put_s(e,drv_mode<0?"  (AUTO)":"  (FORCED)"); *e=0; gfx_text(20,110,t,3,TXT,BG);
   if(rf_strap()){ unsigned a=rf_lmx_readback(1,44), b=rf_lmx_readback(2,44), c=rf_lmx_readback(1,125);
@@ -86,7 +92,7 @@ static void diag(void){
   while(buttons()||touch_pen()) delay_ms(10); delay_ms(150); }
 int main(void){
   board_init(); touch_init(); gfx_lcd_init(); rf_init(-1); rx_init();
-  tcal_load(); ui_store_write=store_write; ui_store_ptr=store_ptr; ui_bl_hook=board_backlight; ui_batt_hook=board_batt_mv; ui_touch_cal_hook=calibrate; ui_rf_hook=rf_off; ui_meas_hook=meas; ui_diag_hook=diag; ui_start();
+  tcal_load(); ui_store_write=store_write; ui_store_ptr=store_ptr; ui_bl_hook=board_backlight; ui_batt_hook=board_batt_mv; ui_touch_cal_hook=calibrate; ui_rf_hook=rf_off; ui_meas_hook=meas; ui_diag_hook=diag; ui_scan_hook=scan_meas; ui_ms_hook=board_ms; ui_start();
   uint32_t stable=buttons(), cand=stable, cnt=0, held=0; int pen=0, pcnt=0, in_band=0;
   for(;;){
     if(ui_band_active()){                    /* live sweep: one point per pass, inputs checked between points */

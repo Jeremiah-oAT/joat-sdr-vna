@@ -7,4 +7,5 @@ int  rf_strap_pd(void);            /* PC12 read with pull-down (what stock uses)
 int  rf_strap_pu(void);            /* PC12 read with pull-up */
 unsigned rf_pins(void);            /* bit0 PD3, bit1 PD12, bit2 PB14 */
 unsigned rf_lmx_readback(int which,unsigned reg);
-void rf_gain(int n);               /* receive gain selector 0..3 (PC1/PC2), as stock */
+void rf_gain(int n);
+int  rf_listen(unsigned lo_khz);    /* receive only: LO synthesizer at lo_khz, source synthesizer off. 1 if tuned */               /* receive gain selector 0..3 (PC1/PC2), as stock */

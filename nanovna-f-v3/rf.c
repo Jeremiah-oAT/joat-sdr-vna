@@ -137,3 +137,10 @@ int rf_carrier(unsigned khz){
   SET(GPIOA,1u<<7);                                   /* synthesizer path (stock: PA7 high at and above 23.5 MHz) */
   if(lmx){ lmx_set(1,khz); lmx_set(2,khz+44990u); } else { max_set(1,khz); max_set(2,khz+44990u); }
   return 1; }
+
+int rf_listen(unsigned lo){                           /* drone scan: first LO only; the source stays switched off */
+  if(lo<23500u||lo>6400000u) return 0;
+  if(low){ rx_lowsrc(0); low=0; }
+  CLR(GPIOE,1u<<0); SET(GPIOA,1u<<8); SET(GPIOA,1u<<7);
+  if(lmx){ lmx_write(1,0x2C00E3u); lmx_set(2,lo); } else { max_write(1,0); max_write(1,4); max_set(2,lo); }
+  return 1; }

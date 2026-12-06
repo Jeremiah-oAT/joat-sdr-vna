@@ -24,6 +24,10 @@ void delay_ms(uint32_t ms){            /* polled SysTick: exact milliseconds at 
   R32(0xE000E014u)=cpu_hz/1000u-1u; R32(0xE000E018u)=0; R32(0xE000E010u)=5u;
   while(ms){ if(R32(0xE000E010u)&0x10000u) ms--; }
   R32(0xE000E010u)=0; }
+uint32_t board_ms(void){                 /* milliseconds from the Cortex-M4 cycle counter (wraps every ~89 s at 48 MHz) */
+  static int on; static uint32_t last, rem, acc;          /* accumulates, so the counter wrapping does not matter */
+  if(!on){ R32(0xE000EDFCu)|=1u<<24; R32(0xE0001004u)=0; R32(0xE0001000u)|=1u; on=1; last=0; }
+  uint32_t c=R32(0xE0001004u), k=cpu_hz/1000u; rem+=c-last; last=c; acc+=rem/k; rem%=k; return acc; }
 void lcd_cmd(uint16_t reg){ R16(LCD_CMD)=reg; }
 void lcd_dat(uint16_t v){ R16(LCD_DAT)=v; }
 uint32_t buttons(void){ uint32_t v=R32(GPIOC+0x08); return ((v>>9)&1u)|((v>>8)&1u)<<1|((v>>7)&1u)<<2; }  /* bit0 left(PC9) bit1 ok(PC8) bit2 right(PC7) */

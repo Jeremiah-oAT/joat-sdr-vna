@@ -1,12 +1,15 @@
-# JoAT SDR antenna tuner firmware for the NanoVNA-F V3
+# JoAT SDR Antenna Analyzer firmware for the NanoVNA-F V3
 
-Version 1.2. A replacement firmware that turns the NanoVNA-F V3 into a simple antenna tuner:
-pick a band, calibrate once, read SWR and impedance.
+Version 1.3. A replacement firmware that turns the NanoVNA-F V3 into a simple antenna analyzer:
+pick a band, calibrate once, read SWR and impedance. Version 1.3 adds waterfall views, a receive-only drone scan
+and faster sweeps.
 
 **Tested on:** NanoVNA-F V3, hardware Rev.D (LMX2572 synthesizers), stock firmware 0.6.0.
 **Checked on that unit:** HF (160 m, 20 m, 15 m), 2 m, 315 MHz, 70 cm, 915 MHz, 2.4 GHz, 5.8 GHz and the three
-RFID / NFC bands calibrate correctly (a 50 ohm load reads SWR 1.0 afterwards). On a 70 cm antenna, readings were
-within about 0.15 SWR of the stock firmware.
+RFID / NFC bands calibrate correctly (VHF, UHF and both Meshtastic plans since 1.1) (a 50 ohm load reads SWR 1.0 afterwards). On a 70 cm antenna, readings were
+within about 0.15 SWR of the stock firmware. In 1.3, FAST and NORMAL sweeps gave the same readings on 2 m,
+2.4 GHz and 5.8 GHz, and drone scan picked up a Remote ID beacon (Wi-Fi channel 6 and the Bluetooth advertising
+channels) on 2.4 GHz.
 **Not tested:** units with MAX2870 synthesizers (the code is there but has never run on one). ADS-B, 23 cm and
 GPS L1 have not been opened on hardware; they sit between bands that work.
 **Limits:** above about 3 GHz, and on the LF RFID band (100-150 kHz, below the analyzer's rated 1 MHz), use the
@@ -24,9 +27,18 @@ This is not made or supported by the NanoVNA-F manufacturer. Use at your own ris
 - Sweep margin beyond the band edges (normal or wide) so an off-tune antenna is still visible, with a
   below-band / in-band / above-band hint
 - Movable marker showing frequency, SWR and impedance: tap the chart to place it, then step it with the left/right buttons
-- Averaging, brightness, battery level, touch calibration
+- Waterfall (1.3): VIEW steps through SWR, Smith, SPLIT (SWR chart over a waterfall) and full-screen WATERFALL.
+  Each sweep adds a row, 64 sweeps are kept, colour follows SCALE. Tap the waterfall to put the marker on that
+  frequency and sweep: the readout shows the SWR then and how many sweeps ago
+- Drone scan (1.3, home page 2): receive only, nothing is transmitted. An antenna on port 2 feeds the receiver,
+  which steps across 5.8 GHz FPV, 2.4 GHz, 1.2 GHz FPV or 900 MHz and shows the level above the noise floor, with
+  analog FPV channel names, peak hold, an alert threshold and its own waterfall (VIEW: split / waterfall / bars).
+  It shows RF energy only; it cannot identify a drone or decode Remote ID
+- Sweep speed (1.3): Menu > SWEEP is FAST (about 0.5 s per sweep), NORMAL (about 0.9 s), AVERAGE 2X or 4X. The
+  band screen shows the sweep time
+- Brightness, battery level, touch calibration
 
-Not included, on purpose: port 2 / S21, TDR, extra trace formats, the PC serial console.
+Not included, on purpose: S21 / transmission measurements, TDR, extra trace formats, the PC serial console.
 
 ## Installing
 

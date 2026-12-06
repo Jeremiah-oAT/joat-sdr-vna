@@ -50,9 +50,9 @@ static uint16_t cap[NCAP];
 static int ack_a, ack_b;
 static const float c20[20]={ 1.f,0.95105652f,0.80901699f,0.58778525f,0.30901699f,0.f,-0.30901699f,-0.58778525f,-0.80901699f,-0.95105652f,
   -1.f,-0.95105652f,-0.80901699f,-0.58778525f,-0.30901699f,0.f,0.30901699f,0.58778525f,0.80901699f,0.95105652f };
-static int corr(const uint16_t*x,float*re,float*im){        /* x points at a block start; returns 1 if the block touches the ADC rails */
+static int corr(const uint16_t*x,int nb,float*re,float*im){        /* x points at a block start; returns 1 if the block touches the ADC rails */
   float sr=0.f,si=0.f; int ic=0, clip=0;
-  for(int n=0;n<NBLK;n++){ unsigned u=x[n]; if(u<12u||u>4083u) clip=1; float v=(float)u; sr+=v*c20[ic]; si-=v*c20[ic>=5?ic-5:ic+15]; ic+=7; if(ic>=20) ic-=20; }
+  for(int n=0;n<nb;n++){ unsigned u=x[n]; if(u<12u||u>4083u) clip=1; float v=(float)u; sr+=v*c20[ic]; si-=v*c20[ic>=5?ic-5:ic+15]; ic+=7; if(ic>=20) ic-=20; }
   *re=sr; *im=si; return clip; }
 int rx_ack(void){ return (ack_a?1:0)|(ack_b?2:0); }
 /* Low-band source (below 23.5 MHz): clock generator B, CLK1, from its PLLB (24 MHz x 32 = 768 MHz), as stock 0x0802ee18 does:
@@ -84,19 +84,54 @@ void rx_init(void){
 }
 static void sw_state(int st){            /* stock sweep 0x0802f5b4: state 1 = PC3 high, state 2 = PC3 low; PC4, PC5, PA1, PA5 low in both */
   CLR(GPIOC,(1u<<4)|(1u<<5)); CLR(GPIOA,(1u<<1)|(1u<<5)); if(st==1) SET(GPIOC,1u<<3); else CLR(GPIOC,1u<<3); }
-int rx_ratio(float*re,float*im){             /* reflection / reference. 0 ok, 1 sampling timed out, 2 no reference signal, 3 ADC clipped */
+int rx_ratio_n(float*re,float*im,int fast){             /* reflection / reference. 0 ok, 1 sampling timed out, 2 no reference signal, 3 ADC clipped */
+  /* normal: 1000-sample blocks at 100 / 1700 / 3300 (10.0 ms); fast: 500-sample blocks at 100 / 1200 / 2300 (6.5 ms).
+     Both keep 600 samples (1.4 ms) for the switch to settle, blocks on 20-sample phase steps, B midway between the As. */
+  const int ncap=fast?2800:NCAP, sw=fast?600:SW, sw2=fast?1700:SW2, a0=A0, b0=fast?1200:B0, a1=fast?2300:A1, nb=fast?500:NBLK;
   sw_state(1);
-  R32(DMA1+0x08)=0; R32(DMA1+0x04)=0xFu; R32(DMA1+0x0C)=NCAP; R32(DMA1+0x08)=0x0580u|1u;   /* 16-bit, memory increment, one shot */
+  R32(DMA1+0x08)=0; R32(DMA1+0x04)=0xFu; R32(DMA1+0x0C)=ncap; R32(DMA1+0x08)=0x0580u|1u;   /* 16-bit, memory increment, one shot */
   uint32_t t=3000000; int stage=0, err=0;
   for(;;){ uint32_t left=R32(DMA1+0x0C);
-    if(stage==0&&left<=NCAP-SW){ sw_state(2); stage=1; } else if(stage==1&&left<=NCAP-SW2){ sw_state(1); stage=2; }
+    if(stage==0&&left<=ncap-sw){ sw_state(2); stage=1; } else if(stage==1&&left<=ncap-sw2){ sw_state(1); stage=2; }
     if(left==0) break; if(!--t){ err=1; break; } }
   R32(DMA1+0x08)=0; sw_state(1);
   if(err) return 1;
-  float ar,ai,br,bi,cr,ci; int clip=corr(cap+A0,&ar,&ai)|corr(cap+B0,&br,&bi)|corr(cap+A1,&cr,&ci);
+  float ar,ai,br,bi,cr,ci; int clip=corr(cap+a0,nb,&ar,&ai)|corr(cap+b0,nb,&br,&bi)|corr(cap+a1,nb,&cr,&ci);
   float m1=ar*ar+ai*ai, m2=cr*cr+ci*ci;
-  if(m1<2.5e5f||m2<2.5e5f) return 2;                               /* under 1 ADC count of 150 kHz: the source or an LO is not running */
+  { float lim=fast?6.25e4f:2.5e5f; if(m1<lim||m2<lim) return 2; }                               /* under 1 ADC count of 150 kHz: the source or an LO is not running */
   float zr=cr*ar+ci*ai, zi=ci*ar-cr*ai, zn=__builtin_sqrtf(zr*zr+zi*zi), hr=1.f+zr/zn, hi=zi/zn, hn=__builtin_sqrtf(hr*hr+hi*hi);
   if(hn>1e-3f){ hr/=hn; hi/=hn; float g=0.5f*(1.f+__builtin_sqrtf(m2/m1)), tr=(ar*hr-ai*hi)*g, ti=(ar*hi+ai*hr)*g; ar=tr; ai=ti; }
   float ma=ar*ar+ai*ai;
   *re=(br*ar+bi*ai)/ma; *im=(bi*ar-br*ai)/ma; return clip?3:0; }
+
+int rx_ratio(float*re,float*im){ return rx_ratio_n(re,im,0); }
+
+/* ---------- receive-only power (drone scan test) ----------
+   Port 2 switch state is stock's "thru" phase (0x0801c648): PC3 low, PC4 PC5 PA1 PA5 high. The source synthesizer is off,
+   so whatever the antenna on port 2 picks up within the IF passband lands on the ADC. Power = variance of the samples
+   (all IF content, not just the 150 kHz line), in dB of ADC counts squared. */
+#define PN 4300              /* whole capture buffer: 300 to settle + 40 sub-blocks of 100 samples (233 us each), 9.3 ms in all */
+#define PSKIP 300
+#define PSUB 100
+static float log2_fast(float x){ union{ float f; uint32_t u; } v={x}; float e=(float)((int)((v.u>>23)&255u)-127);
+  v.u=(v.u&0x007FFFFFu)|0x3F800000u; float m=v.f;
+  return e+(-1.7417939f+(2.8212026f+(-1.4699568f+(0.44717955f-0.056570851f*m)*m)*m)*m); }
+/* Peak power of the capture: variance of each 100-sample sub-block, exact integer sums, keep the largest. A Wi-Fi or
+   Bluetooth packet a fraction of a millisecond long then counts at its own power instead of being averaged away. */
+float rx_blk_peak(const uint16_t*x,int n,int*clip){
+  int32_t best=-1; *clip=0;
+  for(int b=0;b+PSUB<=n;b+=PSUB){ int32_t s=0;                 /* two passes per block: mean, then squared deviations */
+    for(int i=0;i<PSUB;i++){ int32_t v=(int32_t)x[b+i]; if(v<12||v>4083) *clip=1; s+=v; }
+    int32_t m=(s+PSUB/2)/PSUB, d2=0;                           /* worst case 100 * 4095^2 still fits 31 bits */
+    for(int i=0;i<PSUB;i++){ int32_t d=(int32_t)x[b+i]-m; d2+=d*d; }
+    if(d2>best) best=d2; }
+  float var=(float)best/(float)PSUB; if(var<1e-3f) var=1e-3f;
+  return 3.0103f*log2_fast(var); }
+int rx_power(float*db){
+  CLR(GPIOC,1u<<3); SET(GPIOC,(1u<<4)|(1u<<5)); SET(GPIOA,(1u<<1)|(1u<<5));
+  R32(DMA1+0x08)=0; R32(DMA1+0x04)=0xFu; R32(DMA1+0x0C)=PN; R32(DMA1+0x08)=0x0580u|1u;
+  uint32_t t=6000000; while(R32(DMA1+0x0C)&&--t){}
+  R32(DMA1+0x08)=0; sw_state(1);
+  if(!t) return 1;
+  int clip; *db=rx_blk_peak(cap+PSKIP,PN-PSKIP,&clip);
+  return clip?3:0; }

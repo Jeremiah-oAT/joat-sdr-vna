@@ -32,6 +32,22 @@ static unsigned fbatt(void){ return 3890; }
 static void rep(int ev,int n){ while(n--) ui_event(ev,0,0); }
 #define PAD(c,r) 10+(c)*157+20,46+(r)*92+20
 #define SIDE(i) 700,54+(i)*70+30
+/* fake receive-only scan: noise floor ~24 dB, an FM video transmitter at 5806 MHz (+28 dB, ~18 MHz wide), whose
+   image shows 90 MHz away on whichever side the LO is (high LO: at 5716, low LO: at 5896) */
+static double sig_db(double mhz,double c){ double d=(mhz-c)/7.0; return 28.0*exp(-d*d); }
+static int fake_scan(unsigned khz,int side,int gain,float*db){ (void)gain; double f=khz/1000.0, img=side?f-89.98:f+89.98;
+  double p=pow(10,2.4)*(1+((rand()%100)-50)/250.0)+pow(10,(24+sig_db(f,5806))/10)-pow(10,2.4)+pow(10,(24+sig_db(img,5806))/10)-pow(10,2.4);
+  *db=(float)(10*log10(p)); return 0; }
+static int scan_main(void){
+  ui_meas_hook=fake; ui_scan_hook=fake_scan; ui_batt_hook=fbatt; ui_store_write=swrite; ui_store_ptr=sptr;
+  gfx_lcd_init(); ui_start(); ui_event(EV_TOUCH,740,440); snap("scan_page2");
+  ui_event(EV_TOUCH,PAD(1,2)); snap("scan_start");
+  for(int i=0;i<156;i++) ui_sweep_step(); snap("scan_rej_on");
+  for(int i=0;i<156;i++) ui_sweep_step(); snap("scan_rej_on_2");
+  ui_event(EV_TOUCH,SIDE(2)); for(int i=0;i<2*156;i++) ui_sweep_step(); snap("scan_rej_off");
+  ui_event(EV_TOUCH,SIDE(2)); ui_event(EV_TOUCH,SIDE(0)); ui_event(EV_TOUCH,SIDE(0)); for(int i=0;i<2*156;i++) ui_sweep_step(); snap("scan_12g");
+  ui_event(EV_TOUCH,SIDE(5)); snap("scan_back");
+  printf("scan oob=%ld\n",oob); return oob!=0; }
 static int shots_main(void){               /* screens for the documentation: US region, live fake instrument */
   ui_meas_hook=fake; ui_batt_hook=fbatt; ui_store_write=swrite; ui_store_ptr=sptr;
   gfx_lcd_init(); ui_start();
@@ -46,7 +62,23 @@ static int shots_main(void){               /* screens for the documentation: US 
   ui_event(EV_TOUCH,PAD(4,1)); snap("doc_rfid"); ui_event(EV_TOUCH,400,440); snap("doc_back_from_rfid"); ui_event(EV_TOUCH,PAD(0,1)); snap("doc_mesh"); ui_event(EV_TOUCH,600,200); dut=3; f_c=866000; sweep(); snap("doc_mesh_eu"); ui_event(EV_TOUCH,SIDE(5)); snap("doc_back_mesh"); ui_event(EV_TOUCH,400,440);
   ui_event(EV_TOUCH,600,440); snap("doc_menu");
   printf("shots=%d oob=%ld\n",shot,oob); return oob!=0; }
-int main(int argc,char**argv){ (void)argv; if(argc>1) return shots_main();
+static int wf_main(void){
+  ui_meas_hook=fake; ui_scan_hook=fake_scan; ui_batt_hook=fbatt; ui_store_write=swrite; ui_store_ptr=sptr;
+  gfx_lcd_init(); ui_start();
+  ui_event(EV_TOUCH,PAD(1,0)); f_c=437000; dut=3; sweep();
+  ui_event(EV_TOUCH,SIDE(3)); dut=0; ui_event(EV_OK,0,0); dut=1; ui_event(EV_OK,0,0); dut=2; ui_event(EV_OK,0,0); dut=3;
+  ui_event(EV_TOUCH,SIDE(0)); ui_event(EV_TOUCH,SIDE(0)); snap("wf_split_empty");
+  for(int k=0;k<70;k++){ f_c=(unsigned)(437000+3000*sin(k/9.0)); sweep(); } snap("wf_split");
+  ui_event(EV_TOUCH,300,300); snap("wf_split_tap");
+  ui_event(EV_TOUCH,SIDE(0)); sweep(); snap("wf_full");
+  ui_event(EV_TOUCH,450,150); snap("wf_full_tap");
+  rep(EV_LEFT,2); snap("wf_full_step");
+  ui_event(EV_TOUCH,SIDE(0)); sweep(); snap("wf_back_swr");
+  ui_event(EV_TOUCH,SIDE(5)); ui_event(EV_TOUCH,740,440); ui_event(EV_TOUCH,PAD(1,2));
+  for(int k=0;k<20;k++) for(int i=0;i<156;i++) ui_sweep_step(); snap("wf_scan");
+  ui_event(EV_TOUCH,SIDE(2)); snap("wf_scan_full"); for(int i=0;i<156;i++) ui_sweep_step(); snap("wf_scan_full2"); ui_event(EV_TOUCH,SIDE(2)); for(int i=0;i<156;i++) ui_sweep_step(); snap("wf_scan_bars"); ui_event(EV_TOUCH,SIDE(2)); snap("wf_scan_split");
+  printf("wf oob=%ld\n",oob); return oob!=0; }
+int main(int argc,char**argv){ if(argc>1&&argv[1][0]=='w') return wf_main(); if(argc>1&&argv[1][0]=='s') return scan_main(); if(argc>1) return shots_main();
   gfx_lcd_init(); ui_start(); snap("grid");
   rep(EV_RIGHT,5); ui_event(EV_OK,0,0); snap("band_swr");           /* 20M via buttons */
   ui_event(EV_TOUCH,700,156); snap("band_swr_scale");               /* SCALE */
