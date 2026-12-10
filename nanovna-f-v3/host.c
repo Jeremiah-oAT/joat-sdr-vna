@@ -17,9 +17,12 @@ void delay_ms(uint32_t ms){ if(ms>=2000) snap("splash"); } uint32_t buttons(void
 #include <math.h>
 #include <stdlib.h>
 static int dut; static unsigned f_c=146000;
+static int cl_conj; static double cl_z0=50, cl_vf=0.66, cl_len=30.48, cl_k1=0.4241, cl_k2=0.006588, cl_x=1;   /* fake cable: 100 ft of RG-58 */
 static int fake(unsigned khz,float*re,float*im){ double f=khz/146000.0;
   double complex Ed=0.085*cexp(I*0.4*f), Es=0.12*cexp(-I*1.1*f), Er=0.92*cexp(I*(0.19+3.0*(f-1))), G;
   if(dut==0) G=1; else if(dut==1) G=-1; else if(dut==2) G=0;
+  else if(dut>=4){ double fh=khz*1e3, a=cl_x*(cl_k1*sqrt(fh/1e6)+cl_k2*fh/1e6)/30.48/8.686, b=2*M_PI*fh/(cl_vf*299792458.0);   /* coax, open (4) or shorted (5) */
+    double complex th=ctanh((a+I*b)*cl_len), Z=dut==4?cl_z0/th:cl_z0*th; G=(Z-50)/(Z+50); if(cl_conj) G=conj(G); }
   else { double x=khz/(double)f_c; double complex Z=42.0+I*50.0*30.0*(x-1.0/x); G=(Z-50)/(Z+50); }   /* series-resonant antenna, 42 ohm at f_c */
   double complex m=Ed+Er*G/(1-Es*G); *re=creal(m)+((rand()%200)-100)*2e-5; *im=cimag(m)+((rand()%200)-100)*2e-5; return 0; }
 void ui_dbg(int i,float*re,float*im,unsigned*khz);
@@ -78,7 +81,40 @@ static int wf_main(void){
   for(int k=0;k<20;k++) for(int i=0;i<156;i++) ui_sweep_step(); snap("wf_scan");
   ui_event(EV_TOUCH,SIDE(2)); snap("wf_scan_full"); for(int i=0;i<156;i++) ui_sweep_step(); snap("wf_scan_full2"); ui_event(EV_TOUCH,SIDE(2)); for(int i=0;i<156;i++) ui_sweep_step(); snap("wf_scan_bars"); ui_event(EV_TOUCH,SIDE(2)); snap("wf_scan_split");
   printf("wf oob=%ld\n",oob); return oob!=0; }
-int main(int argc,char**argv){ if(argc>1&&argv[1][0]=='w') return wf_main(); if(argc>1&&argv[1][0]=='s') return scan_main(); if(argc>1) return shots_main();
+void cab_dbg(float*len,float*trt,float*z0,float*loss,int*end,int*ok);
+static void cabrep(const char*what){ float l,t,z,lo; int e,ok; cab_dbg(&l,&t,&z,&lo,&e,&ok);
+  printf("%-34s ok=%d end=%s len=%.2f m (%.1f ft) delay=%.2f ns z0=%.1f loss11=%.3f dB\n",what,ok,e?"SHORT":"OPEN",l,l/0.3048,t*500,z,lo); }
+#define KEY(i) 330+((i)%4)*116+50,60+((i)/4)*102+47
+static void keys(const char*s){ static const char*k="123D456C789N.0G"; for(;*s;s++){ int i=(int)(strchr(k,*s)-k); ui_event(EV_TOUCH,KEY(i)); } }
+static void cal3(void){ ui_event(EV_TOUCH,SIDE(3)); int d=dut; dut=0; ui_event(EV_OK,0,0); dut=1; ui_event(EV_OK,0,0); dut=2; ui_event(EV_OK,0,0); dut=d; }
+static int cab_main(void){
+  ui_meas_hook=fake; ui_batt_hook=fbatt; ui_store_write=swrite; ui_store_ptr=sptr;
+  gfx_lcd_init(); ui_start(); ui_event(EV_TOUCH,740,440); snap("cab_page2");
+  ui_event(EV_TOUCH,PAD(2,2)); snap("cab_uncal");
+  cal3(); snap("cab_cal_done");
+  dut=4; sweep(); snap("cab_open"); cabrep("RG-58 100 ft open");
+  dut=5; sweep(); snap("cab_short_z0"); cabrep("RG-58 100 ft shorted");
+  ui_event(EV_TOUCH,SIDE(4)); snap("cab_keypad"); keys("100G"); dut=4; sweep(); snap("cab_known"); cabrep("RG-58 known 100 ft");
+  cl_len=0.9144; dut=4; sweep(); cabrep("3 ft jumper open"); cl_len=91.44*1.6; sweep(); cabrep("480 ft open"); cl_len=91.44*2.3; sweep(); cabrep("690 ft open"); cl_len=91.44*2.6; sweep(); cabrep("780 ft open (over range)"); snap("cab_480"); cl_len=30.48;
+  cl_z0=75; cl_vf=0.82; dut=4; sweep(); dut=5; sweep(); snap("cab_rg6_as_rg58"); cabrep("RG-6 measured as RG-58");
+  for(int i=0;i<10;i++) ui_event(EV_TOUCH,SIDE(0)); dut=4; sweep(); dut=5; sweep(); snap("cab_rg6"); cabrep("RG-6 measured as RG-6");
+  ui_event(EV_TOUCH,SIDE(0)); cl_z0=50; cl_vf=0.69; cl_k1=1.3601; cl_k2=0.00199; cl_len=0.9144; dut=4; sweep(); snap("cab_rg178"); cabrep("3 ft RG-178 as RG-178");
+  ui_event(EV_TOUCH,SIDE(0)); ui_event(EV_TOUCH,SIDE(0)); cl_vf=0.70; cl_k1=0.3729; cl_k2=0.000707; cl_len=0.6096; dut=5; sweep(); dut=4; sweep(); snap("cab_rg402"); cabrep("2 ft RG-402 as RG-402");
+  ui_event(EV_TOUCH,SIDE(0)); cl_vf=0.66; cl_k1=0.4241; cl_k2=0.006588; cl_len=30.48; dut=4; sweep();          /* back to RG-58 */
+  ui_event(EV_TOUCH,SIDE(1)); snap("cab_loss_uncal"); cal3(); dut=4; sweep(); snap("cab_loss_20m");
+  for(int i=0;i<3;i++) ui_event(EV_TOUCH,SIDE(2)); cal3(); dut=5; sweep(); snap("cab_loss_2m");
+  cl_x=2.2; sweep(); snap("cab_loss_2m_bad");
+  dut=2; sweep(); snap("cab_loss_load");
+  ui_event(EV_TOUCH,SIDE(1)); dut=2; sweep(); snap("cab_len_load"); cl_x=1;
+  ui_event(EV_TOUCH,SIDE(2)); dut=4; sweep(); snap("cab_metres");
+  ui_event(EV_TOUCH,SIDE(2)); for(int i=0;i<9;i++) ui_event(EV_TOUCH,SIDE(0));   /* feet, RG-58 -> RG-316 */
+  cl_vf=0.70; cl_k1=0.8; cl_k2=0; cl_len=6*0.3048; cl_conj=1; dut=4; sweep(); snap("cab_rg316_conj"); cabrep("6 ft RG-316, conjugate phase hw");
+  dut=5; sweep(); cabrep("6 ft RG-316 shorted, conjugate");
+  cl_len=0.0001; dut=4; sweep(); snap("cab_zero"); cabrep("zero length (cal at cable end)"); cl_conj=0; cl_len=30.48;
+  ui_event(EV_TOUCH,SIDE(5)); snap("cab_back");
+  ui_event(EV_TOUCH,PAD(2,2)); snap("cab_again");
+  printf("oob=%ld\n",oob); return 0; }
+int main(int argc,char**argv){ if(argc>1&&argv[1][0]=='c') return cab_main(); if(argc>1&&argv[1][0]=='w') return wf_main(); if(argc>1&&argv[1][0]=='s') return scan_main(); if(argc>1) return shots_main();
   gfx_lcd_init(); ui_start(); snap("grid");
   rep(EV_RIGHT,5); ui_event(EV_OK,0,0); snap("band_swr");           /* 20M via buttons */
   ui_event(EV_TOUCH,700,156); snap("band_swr_scale");               /* SCALE */

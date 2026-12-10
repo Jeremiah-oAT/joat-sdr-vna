@@ -49,12 +49,17 @@ static const band_t bands_r[NREGION][NBANDS]={
  {"MESH US","902-928 MHZ",902000,928000},{"MESH EU","863-870 MHZ",863000,870000}}};
 #define bands bands_r[region]
 typedef struct { uint8_t view, swr_i, smith_i, cal_done, saved; } bstate_t;
-static bstate_t bst[NBANDS+1];
+#define CB (NBANDS+1)                         /* cable test length sweep: 1-12 MHz, its own calibration */
+static bstate_t bst[NBANDS+2];
+#define NCAB 14
+#define NCABB 6
+static int cab_t, cab_mode, cab_lb, cab_m, kp_len;   /* cable test: type, 0 length / 1 loss, loss band, metres; keypad is asking for a cable length */
 #define SWR_DEFAULT 1   /* 1-3 */
 static band_t custom={"CUSTOM","",14000,14350};
-enum { S_GRID, S_BAND, S_MENU, S_CUSTOM, S_RFID, S_SCAN };
+static band_t cable_band={"CABLE TEST","1-12 MHZ",1000,12000};   /* 51 points 0.22 MHz apart: up to 2.2 us round trip (about 700 ft of RG-58) */
+enum { S_GRID, S_BAND, S_MENU, S_CUSTOM, S_RFID, S_SCAN, S_CABLE };
 static int screen, focus, cur, cal_step;
-static const band_t* B(int i){ return i<NBANDS?&bands[i]:&custom; }
+static const band_t* B(int i){ return i<NBANDS?&bands[i]:i==CB?&cable_band:&custom; }
 /* ---------- small formatting helpers (no libc) ---------- */
 static char* put_u(char*p,uint32_t v){ char t[10]; int n=0; do{t[n++]='0'+v%10; v/=10;}while(v); while(n)*p++=t[--n]; return p; }
 static char* put_s(char*p,const char*s){ while(*s)*p++=*s++; return p; }
@@ -80,15 +85,16 @@ static void splash(void){
   gfx_fill(0,0,LCD_W,LCD_H,BG);
   logo(logo_joat,logo_joat_n,72,6); logo(logo_sdr,logo_sdr_n,130,200);
   const char*t="ANTENNA ANALYZER"; gfx_text((LCD_W-gfx_textw(t,3))/2,410,t,3,ACC,BG);
-  const char*v="NANOVNA-F V3  -  V1.3"; gfx_text((LCD_W-gfx_textw(v,2))/2,448,v,2,DIM,BG); }
+  const char*v="NANOVNA-F V3  -  V1.4"; gfx_text((LCD_W-gfx_textw(v,2))/2,448,v,2,DIM,BG); }
 /* ---------- band grid: two pages of pads, then < CUSTOM MENU > along the bottom ---------- */
 #define P_RFID (-1)
 #define P_MESH (-2)
 #define P_SCAN (-3)
+#define P_CABLE (-4)
 static const int8_t page_list[2][20]={
   { 13,16,28,29,5,  P_MESH,18,15,17,P_RFID,  23,24,22,20,12,  14,9 },        /* 2M 70CM VHF UHF 20M / MESH GMRS 315 433 RFID / WIFI WIFI GPS ADS-B AIR / MARINE CB */
-  { 0,1,2,3,4,  6,7,8,10,11,  21, P_SCAN } };                                   /* 160 80 60 40 30 / 17 15 12 10 6 / 23CM */
-static const uint8_t page_n[2]={17,12};
+  { 0,1,2,3,4,  6,7,8,10,11,  21, P_SCAN, P_CABLE } };                                   /* 160 80 60 40 30 / 17 15 12 10 6 / 23CM */
+static const uint8_t page_n[2]={17,13};
 static int pg;
 #define NPG (page_n[pg])
 static rect_t grid_rect(int i){
@@ -103,6 +109,7 @@ static void grid_item(int i){
     if(k==P_RFID) button(grid_rect(i),"RFID / NFC","LF HF UHF",2,i==focus,bst[RFID0].saved||bst[RFID0+1].saved||bst[RFID0+2].saved);
     else if(k==P_MESH) button(grid_rect(i),"MESHTASTIC","US / EU",2,i==focus,bst[MESH0].saved||bst[MESH0+1].saved);
     else if(k==P_SCAN) button(grid_rect(i),"DRONE SCAN","PORT 2 RX",2,i==focus,0);
+    else if(k==P_CABLE) button(grid_rect(i),"CABLE TEST","LENGTH LOSS",2,i==focus,bst[CB].saved);
     else button(grid_rect(i),bands[k].name,bands[k].sub,gfx_textw(bands[k].name,3)<=140?3:2,i==focus,bst[k].saved);
     return; }
   int j=i-NPG; button(grid_rect(i),j==0?"<":j==1?"CUSTOM FREQ":j==2?"MENU":">",0,3,i==focus,0); }
@@ -144,7 +151,7 @@ static void grid_draw(void){
 #endif
 static float g_re[NPT], g_im[NPT];          /* what the charts show: corrected reflection (raw if the band has no calibration) */
 static float r_re[NPT], r_im[NPT];          /* raw reading of the current sweep */
-static float calv[NBANDS+1][3][NPT][2];     /* per band: raw open, short, load at each sweep point */
+static float calv[NBANDS+2][3][NPT][2];     /* per band: raw open, short, load at each sweep point */
 static int sw_i, have_data, meas_err;
 int (*ui_meas_hook)(unsigned khz,float*re,float*im);   /* one raw reflection reading at a frequency; returns 0 if ok */
 static const float swr_max[4]={2.f,3.f,5.f,10.f}; static const char*swr_lbl[4]={"SCALE: 1-2","SCALE: 1-3","SCALE: 1-5","SCALE: 1-10"};
@@ -331,19 +338,21 @@ typedef struct { uint32_t magic, sw0, sw1; uint8_t npt, view, swr_i, smith_i, ca
 typedef struct { uint32_t magic; uint8_t region, wide, pad[2]; uint32_t sum; } set_t;
 static uint32_t csum(const void*p,unsigned n){ const uint8_t*b=p; uint32_t s=0x1234u; while(n--) s=s*31u+*b++; return s; }
 static rec_t rec;
-static int bslot(int i){ return i<28?i:i==NBANDS?28:32+(i-28); }   /* storage slot: old bands keep theirs, custom stays 28, VHF/UHF get 32/33 */
+static int bslot(int i){ return i==CB?36:i<28?i:i==NBANDS?28:32+(i-28); }   /* storage slot: old bands keep theirs, custom stays 28, VHF/UHF get 32/33 */
 static const rec_t* rec_ok(int slot){ const rec_t*r=ui_store_ptr(slot); return (r&&r->magic==REC_MAGIC&&r->npt==NPT&&r->sum==csum(r,sizeof(rec_t)-4))?r:0; }
 static void band_load(int i){               /* take the stored record if it was made for exactly this sweep range */
   if(!ui_store_ptr) return; const rec_t*r=rec_ok(bslot(i));
   sweep_range(i);
   if((!r||r->sw0!=sw0||r->sw1!=sw1)&&grp_of(i)==1) r=rec_ok(19);     /* MESH US / EU: take over a cal saved on the old Meshtastic pad */
   if(!r||r->sw0!=sw0||r->sw1!=sw1) return;
+  if(i==CB){ cab_t=r->pad[0]<NCAB?r->pad[0]:0; cab_m=r->pad[1]&1; cab_mode=(r->pad[1]>>1)&1; cab_lb=r->pad[2]<NCABB?r->pad[2]:0; }
   bst[i].view=r->view&3; bst[i].swr_i=r->swr_i&3; bst[i].smith_i=r->smith_i<3?r->smith_i:0; bst[i].cal_done=r->cal?1:0; bst[i].saved=1;
   if(r->cal) for(int k=0;k<3;k++) for(int p=0;p<NPT;p++){ calv[i][k][p][0]=r->c[k][p][0]; calv[i][k][p][1]=r->c[k][p][1]; } }
-static void bands_load(void){ for(int i=0;i<NBANDS;i++) band_load(i); }
+static void bands_load(void){ for(int i=0;i<NBANDS;i++) band_load(i); band_load(CB); }
 static int band_save(int i){                /* 0 = written and verified */
   if(!ui_store_write) return -1; sweep_range(i);
   for(unsigned k=0;k<sizeof rec;k++) ((uint8_t*)&rec)[k]=0;
+  if(i==CB){ rec.pad[0]=(uint8_t)cab_t; rec.pad[1]=(uint8_t)(cab_m|cab_mode<<1); rec.pad[2]=(uint8_t)cab_lb; }
   rec.magic=REC_MAGIC; rec.sw0=sw0; rec.sw1=sw1; rec.npt=NPT; rec.view=bst[i].view; rec.swr_i=bst[i].swr_i; rec.smith_i=bst[i].smith_i; rec.cal=bst[i].cal_done;
   if(rec.cal) for(int k=0;k<3;k++) for(int p=0;p<NPT;p++){ rec.c[k][p][0]=calv[i][k][p][0]; rec.c[k][p][1]=calv[i][k][p][1]; }
   rec.sum=csum(&rec,sizeof rec-4); return ui_store_write(bslot(i),&rec,sizeof rec); }
@@ -362,13 +371,131 @@ static void menu_draw(void){ gfx_fill(0,0,LCD_W,LCD_H,BG); gfx_text(10,10,"MENU"
 static char fld[2][10]; static int fsel;
 static const char*key_lbl[16]={"1","2","3","DEL","4","5","6","CLR","7","8","9","NEXT",".","0","GO","BACK"};
 static rect_t key_rect(int i){ rect_t r={(int16_t)(330+(i%4)*116),(int16_t)(60+(i/4)*102),108,94}; return r; }
-static void fld_draw(void){ for(int f=0;f<2;f++){ int y=90+f*150; gfx_text(14,y-30,f?"STOP MHZ":"START MHZ",3,DIM,BG);
+static void fld_draw(void){ for(int f=0;f<(kp_len?1:2);f++){ int y=90+f*150; gfx_text(14,y-30,kp_len?(cab_m?"LENGTH, M":"LENGTH, FT"):f?"STOP MHZ":"START MHZ",3,DIM,BG);
     gfx_fill(10,y,300,64,PANEL); gfx_frame(10,y,300,64,f==fsel?4:2,f==fsel?ACC:EDGE); gfx_text(22,y+16,fld[f],4,TXT,PANEL); } }
-static void custom_draw(void){ gfx_fill(0,0,LCD_W,LCD_H,BG); gfx_text(10,10,"CUSTOM FREQUENCY",3,ACC,BG); gfx_text(14,400,"RANGE 1 - 6300 MHZ",2,DIM,BG); fld_draw();
+static void custom_draw(void){ gfx_fill(0,0,LCD_W,LCD_H,BG); gfx_text(10,10,kp_len?"KNOWN CABLE LENGTH":"CUSTOM FREQUENCY",3,ACC,BG); gfx_text(14,400,kp_len?"EMPTY OR 0 CLEARS IT":"RANGE 1 - 6300 MHZ",2,DIM,BG); fld_draw();
   for(int i=0;i<16;i++) button(key_rect(i),key_lbl[i],0,3,i==focus,0); }
 static int parse_khz(const char*s,uint32_t*out){ uint32_t ip=0,fp=0,fd=0; int dot=0,n=0;
   for(;*s;s++,n++){ if(*s=='.'){ if(dot)return 0; dot=1; } else if(dot){ if(fd<3){fp=fp*10+(*s-'0');fd++;} } else { ip=ip*10+(*s-'0'); if(ip>7000)return 0; } }
   if(!n) return 0; while(fd<3){fp*=10;fd++;} *out=ip*1000+fp; return 1; }
+/* ---------- cable tester: length / velocity factor / impedance from a 1-23 MHz sweep, loss on a calibrated band ---------- */
+typedef struct { const char*name; float vf, k1, k2; uint8_t z0; } cable_t;   /* matched loss, dB per 100 ft = k1*sqrt(MHz) + k2*MHz */
+static const cable_t cables[NCAB]={              /* typical datasheet figures, fitted through 100 and 1000 MHz */
+ {"RG-58",0.66f,0.4241f,0.006588f,50},{"RG-8X",0.78f,0.3437f,0.002632f,50},{"RG-213",0.66f,0.2047f,0.001525f,50},
+ {"LMR-400",0.85f,0.1300f,0.f,50},{"LMR-240",0.84f,0.2355f,0.000454f,50},{"LMR-195",0.80f,0.3600f,0.f,50},
+ {"LMR-600",0.87f,0.0848f,0.000018f,50},{"9913",0.84f,0.1243f,0.000569f,50},{"RG-174",0.66f,0.8800f,0.f,50},
+ {"RG-316",0.70f,0.8000f,0.f,50},{"RG-6/75",0.82f,0.2000f,0.f,75},
+ {"RG-178",0.69f,1.3601f,0.001990f,50},{"RG-405",0.70f,0.6069f,0.001307f,50},{"RG-402",0.70f,0.3729f,0.000707f,50}};
+static const int8_t cab_bands[NCABB]={5,10,11,13,16,21};   /* loss check bands: 20M 10M 6M 2M 70CM 23CM */
+static float cab_known;                                 /* known length in metres, 0 = not entered */
+static float co_re[NPT], co_im[NPT], cs_re[NPT], cs_im[NPT], co_t, cs_t; static int co_ok, cs_ok;   /* last open / short sweep (for Z0) */
+static int m_ok, m_end; static float m_trt, m_len, m_loss, m_lf, m_z0;    /* last length result: round trip us, metres at spec VF, one-way dB at m_lf MHz, ohms */
+static float c_log10(float x){ if(x<1e-30f) return -30.f; union{ float f; uint32_t u; } v={x}; int e=(int)((v.u>>23)&255)-127; v.u=(v.u&0x7FFFFFu)|0x3F800000u;
+  float t=(v.f-1.f)/(v.f+1.f), t2=t*t, ln=2.f*t*(1.f+t2*(1.f/3+t2*(1.f/5+t2*(1.f/7+t2*(1.f/9)))));
+  return (ln+(float)e*0.69314718f)*0.43429448f; }
+static float c_atan2(float y,float x){ float ax=x<0?-x:x, ay=y<0?-y:y; if(ax<1e-30f&&ay<1e-30f) return 0.f;
+  float a=ay>ax?ax/ay:ay/ax, s=a*a, r=(((((-0.0117212f*s+0.05265332f)*s-0.11643287f)*s+0.19354346f)*s-0.33262347f)*s+0.99997726f)*a;
+  if(ay>ax) r=1.5707963f-r; if(x<0) r=3.1415927f-r; return y<0?-r:r; }
+static float cab_spec(float mhz,float len_m){ const cable_t*c=&cables[cab_t]; return (c->k1*__builtin_sqrtf(mhz)+c->k2*mhz)*len_m/30.48f; }
+static char* put_len(char*p,float m){ float v=cab_m?m:m/0.3048f; if(v>99999.f) v=99999.f; uint32_t t=(uint32_t)(v*10.f+0.5f); p=put_u(p,t/10); *p++='.'; *p++='0'+t%10; return put_s(p,cab_m?" M":" FT"); }
+static void cab_side(int i){ char t[20]; const char*l1, *l2=0;
+  if(i==0){ l1=cables[cab_t].name; l2="CABLE TYPE"; }
+  else if(i==1){ l1=cab_mode?"LOSS":"LENGTH"; l2="TEST"; }
+  else if(i==2){ if(cab_mode){ l1=B(cab_bands[cab_lb])->name; l2="LOSS BAND"; } else { l1=cab_m?"METRES":"FEET"; l2="UNITS"; } }
+  else if(i==3) l1="CALIBRATE";
+  else if(i==4){ if(cab_known>0.f){ char*e=put_len(t,cab_known); *e=0; l1=t; } else l1="NOT SET"; l2="KNOWN LENGTH"; }
+  else l1="BACK";
+  button(side_rect(i),l1,l2,2,i==focus,0); }
+static void cab_header(void){ char t[48], *e=t; const cable_t*c=&cables[cab_t]; bstate_t*s=&bst[cur];
+  gfx_fill(0,0,LCD_W,48,BG); gfx_text(10,8,"CABLE TEST",4,ACC,BG);
+  e=put_s(e,c->name); e=put_s(e,"  VF "); e=put_fix2(e,c->vf); e=put_s(e,"  "); e=put_u(e,c->z0); e=put_s(e," OHM"); *e=0; gfx_text(270,6,t,2,TXT,BG);
+  e=t; e=put_s(e,cab_mode?B(cur)->name:"1-12 MHZ"); e=put_s(e,!ui_meas_hook?" - DEMO":meas_err?" - RECEIVER ERROR":s->cal_done?" - CALIBRATED":" - NOT CALIBRATED"); *e=0;
+  gfx_text(270,26,t,2,s->cal_done&&!meas_err?ACC:WARN,BG); }
+static void hdr(void){ if(screen==S_CABLE) cab_header(); else band_header(); }
+#define CRY(k) (64+(k)*46)
+static void cab_row(int k,const char*lbl,const char*val,uint16_t c){ gfx_fill(10,CRY(k),590,30,BG); gfx_text(14,CRY(k)+8,lbl,2,DIM,BG); if(val) gfx_text(200,CRY(k)+3,val,3,c,BG); }
+static void cab_verdict(const char*m,uint16_t c){ gfx_fill(10,342,590,58,BG); gfx_frame(10,342,590,58,2,c); gfx_text(26,360,m,3,c,BG); }
+static void cab_blank(const char*why,const char*l2,const char*l3){ gfx_fill(10,56,590,346,BG); gfx_text(24,140,why,3,WARN,BG);
+  if(l2) gfx_text(24,184,l2,2,TXT,BG); if(l3) gfx_text(24,208,l3,2,TXT,BG); }
+static float cab_median(float*v,int n){ for(int i=1;i<n;i++){ float x=v[i]; int j=i; while(j>0&&v[j-1]>x){ v[j]=v[j-1]; j--; } v[j]=x; } return n?v[n/2]:0.f; }
+static void cab_len_calc(void){                  /* far-end reflection: its phase falls 360 degrees per (1 / round-trip delay) of frequency */
+  m_lf=0.f; const cable_t*c=&cables[cab_t]; float z=(float)c->z0, ph[NPT], w[NPT], ms=0.f, mt=0.f; int nt=0;
+  for(int i=0;i<NPT;i++){ float gr=g_re[i], gi=g_im[i];
+    if(c->z0!=50){ float dr=1.f-gr, den=dr*dr+gi*gi;                     /* 75 ohm cable: re-reference the reflection to the cable's own Z0 */
+      if(den<1e-9f){ gr=1.f; gi=0.f; }
+      else { float zr=50.f*(1.f-gr*gr-gi*gi)/den, zi=100.f*gi/den, nr=zr-z, dr2=zr+z, d2=dr2*dr2+zi*zi; gr=(nr*dr2+zi*zi)/d2; gi=(zi*dr2-nr*zi)/d2; } }
+    ph[i]=c_atan2(gi,gr); w[i]=gr*gr+gi*gi; float m=__builtin_sqrtf(w[i]); ms+=m; if(i>=NPT-6){ mt+=m; nt++; m_lf+=pt_khz(i)*0.001f; }
+    if(i){ float d=ph[i]-ph[i-1]; while(d>3.1415927f) d-=6.2831853f; while(d<-3.1415927f) d+=6.2831853f; ph[i]=ph[i-1]+d; } }
+  m_ok=0; if(ms/NPT<0.06f) return;
+  float sw=0,sx=0,sy=0,sxx=0,sxy=0; for(int i=0;i<NPT;i++){ float x=pt_khz(i)*0.001f; sw+=w[i]; sx+=w[i]*x; sy+=w[i]*ph[i]; sxx+=w[i]*x*x; sxy+=w[i]*x*ph[i]; }
+  float d=sw*sxx-sx*sx; if(d<1e-9f) return;
+  float sl=(sw*sxy-sx*sy)/d, b=(sy-sl*sx)/sw;                      /* weighted straight line: rad per MHz, and the phase at 0 Hz */
+  while(b>3.1415927f) b-=6.2831853f; while(b<-3.1415927f) b+=6.2831853f;
+  m_end=(b>1.5707963f||b<-1.5707963f); m_trt=(sl<0.f?-sl:sl)/6.2831853f;   /* either phase direction: the low band source can mix with the image, which flips the sign */   /* 0 Hz phase near 0 = open end, near 180 = shorted end */
+  m_len=m_trt*0.5f*299.792458f*c->vf; mt/=(float)nt; m_lf/=(float)nt; m_loss=-10.f*c_log10(mt); if(m_loss<0.f) m_loss=0.f; m_ok=1;
+  float*re=m_end?cs_re:co_re, *im=m_end?cs_im:co_im; for(int i=0;i<NPT;i++){ re[i]=g_re[i]; im[i]=g_im[i]; }   /* kept for Z0 */
+  if(m_end){ cs_ok=1; cs_t=m_trt; } else { co_ok=1; co_t=m_trt; }
+  m_z0=0.f; float dt=co_t-cs_t; if(dt<0) dt=-dt;
+  if(co_ok&&cs_ok&&dt<=0.05f*(co_t>cs_t?co_t:cs_t)+0.002f){        /* same cable seen open and shorted: Z0 = sqrt(Zopen * Zshort), exact for any line */
+    float v[NPT]; int n=0;
+    for(int i=0;i<NPT;i++){ float ar=1.f-co_re[i], ai=co_im[i], br=1.f-cs_re[i], bi=cs_im[i], pr=1.f+co_re[i], qr=1.f+cs_re[i];
+      float da=ar*ar+ai*ai, db=br*br+bi*bi, na=pr*pr+ai*ai, nb=qr*qr+bi*bi; if(da<0.0025f||db<0.0025f||na<0.0025f||nb<0.0025f) continue;
+      v[n++]=50.f*__builtin_sqrtf(__builtin_sqrtf(na*nb/(da*db))); }   /* |Zo*Zs| = 2500 |1+Go||1+Gs| / (|1-Go||1-Gs|) */
+    if(n>=5) m_z0=cab_median(v,n); } }
+static void cab_show(void){ char t[40], *e; const cable_t*c=&cables[cab_t];
+  if(!ui_meas_hook){ cab_blank("NEEDS THE RF ENGINE",0,0); return; }
+  if(!bst[cur].cal_done){ cab_blank(cab_mode?"CALIBRATE THIS BAND FIRST":"CALIBRATE FIRST","PRESS CALIBRATE AND FIT OPEN, SHORT","AND LOAD WHERE THE CABLE PLUGS IN."); return; }
+  if(!have_data){ cab_blank("MEASURING...",0,0); return; }
+  gfx_fill(10,130,590,100,BG);
+  if(cab_mode==0){
+    if(m_ok==2){ cab_blank("OUT OF RANGE","LONGER THAN ABOUT 2.2 US ROUND TRIP","(700 FT RG-58, 950 FT LMR-400)."); return; }
+    if(!m_ok){ cab_blank("NO REFLECTION SEEN","LEAVE THE FAR END OPEN OR SHORT IT.","A LOAD OR ANTENNA HIDES THE END."); return; }
+    float vf=0.f; if(cab_known>0.f&&m_trt>0.0005f) vf=cab_known/(m_trt*0.5f*299.792458f);
+    e=put_len(t,vf>0.f?cab_known:m_len); *e=0; cab_row(0,vf>0.f?"KNOWN LENGTH":"LENGTH",t,ACC);
+    if(vf>0.f){ e=put_len(t,m_len); e=put_s(e," AT SPEC VF"); *e=0; cab_row(1,"MEASURED",t,TXT); }
+    else { e=put_fix2(t,m_trt*500.f); e=put_s(e," NS ONE WAY"); *e=0; cab_row(1,"DELAY",t,TXT); }
+    cab_row(2,"FAR END",m_end?"SHORT":"OPEN",TXT);
+    float sp=cab_spec(m_lf,vf>0.f?cab_known:m_len);
+    e=put_fix2(t,m_loss); e=put_s(e," DB (SPEC "); e=put_fix2(e,sp); e=put_s(e,")"); *e=0; cab_row(3,"LOSS 11 MHZ",t,TXT);
+    if(vf>0.f){ e=put_fix2(t,vf); e=put_s(e," (SPEC "); e=put_fix2(e,c->vf); e=put_s(e,")"); *e=0; } else { e=put_s(t,"SET KNOWN LENGTH"); *e=0; }
+    cab_row(4,"VEL. FACTOR",t,vf>0.f?TXT:DIM);
+    if(m_z0>0.f){ e=put_u(t,(uint32_t)(m_z0+0.5f)); e=put_s(e," OHM"); *e=0; cab_row(5,"IMPEDANCE",t,TXT); }
+    else cab_row(5,"IMPEDANCE",m_end?"NOW OPEN THE FAR END":"NOW SHORT THE FAR END",DIM);
+    float dz=m_z0-c->z0; if(dz<0) dz=-dz;
+    if(m_z0>0.f&&dz>0.12f*c->z0){ e=put_s(t,"CHECK: Z0 IS "); e=put_u(e,(uint32_t)(m_z0+0.5f)); e=put_s(e," OHM"); *e=0; cab_verdict(t,WARN); }
+    else if(m_loss>1.5f*sp+0.3f) cab_verdict("CHECK: LOSS HIGH",WARN);
+    else if(m_trt<0.0005f) cab_verdict(cab_known>0.f?"CHECK: CAL DONE AT CABLE END?":"CHECK: NO LENGTH - CAL AT END?",WARN);
+    else if(vf>1.f||(vf>0.f&&vf<0.3f)) cab_verdict("CHECK: KNOWN LENGTH WRONG?",WARN);
+    else if(vf>0.f&&(vf-c->vf>0.05f||c->vf-vf>0.05f)) cab_verdict("CHECK: VF OFF - WRONG TYPE?",WARN);
+    else cab_verdict(vf>0.f&&m_z0>0.f?"LOOKS GOOD":"LOOKS GOOD SO FAR",ACC);
+    return; }
+  float s=0.f, f=0.f; int n=0; for(int i=0;i<NPT;i++) if(in_band(i)){ s+=__builtin_sqrtf(g_re[i]*g_re[i]+g_im[i]*g_im[i]); f+=pt_khz(i)*0.001f; n++; }
+  if(!n) return; s/=(float)n; f/=(float)n;
+  if(s<0.03f){ cab_blank("NO REFLECTION SEEN","OPEN OR SHORT THE FAR END (OR THE","LOSS IS OVER 15 DB)."); return; }
+  float rl=-20.f*c_log10(s), len=cab_known>0.f?cab_known:m_ok==1?m_len:0.f, lo=rl*0.5f;
+  e=put_fix2(t,lo); e=put_s(e," DB"); *e=0; cab_row(0,"CABLE LOSS",t,ACC);
+  e=put_fix2(t,rl); e=put_s(e," DB"); *e=0; cab_row(1,"RETURN LOSS",t,TXT);
+  if(len>0.f){ e=put_len(t,len); if(cab_known<=0.f) e=put_s(e," (MEAS)"); *e=0; } else { e=put_s(t,"RUN LENGTH TEST"); *e=0; }
+  cab_row(2,"LENGTH",t,len>0.f?TXT:DIM);
+  float sp=len>0.f?cab_spec(f,len):0.f;
+  if(len>0.f){ e=put_fix2(t,sp); e=put_s(e," DB AT "); e=put_u(e,(uint32_t)(f+0.5f)); e=put_s(e," MHZ"); *e=0; cab_row(3,"SPEC LOSS",t,TXT);
+    float x=lo-sp; e=put_fix2(t,x>0.f?x:0.f); e=put_s(e," DB"); *e=0; cab_row(4,"EXTRA LOSS",t,TXT); }
+  else { cab_row(3,"SPEC LOSS",0,TXT); cab_row(4,"EXTRA LOSS",0,TXT); }
+  cab_row(5,"FAR END","OPEN OR SHORT",DIM);
+  if(len<=0.f) cab_verdict("MEASURE LENGTH FOR A VERDICT",DIM);
+  else if(lo>1.8f*sp+0.4f) cab_verdict("BAD: LOSS FAR TOO HIGH",WARN);
+  else if(lo>1.3f*sp+0.25f) cab_verdict("CHECK: LOSS A LITTLE HIGH",WARN);
+  else cab_verdict("GOOD: LOSS WITHIN SPEC",ACC); }
+static void cab_result(void){ if(cab_mode==0) cab_len_calc(); cab_show(); gfx_fill(0,49,600,3,BG); }
+static void cab_draw(void){ gfx_fill(0,0,LCD_W,LCD_H,BG); have_data=0; sw_i=0; cab_header(); cab_show(); for(int i=0;i<6;i++) cab_side(i); }
+static void go(int s,int f);
+static void cab_enter(int f){ cur=cab_mode?cab_bands[cab_lb]:CB; go(S_CABLE,f); }
+static void cab_retarget(void){ cur=cab_mode?cab_bands[cab_lb]:CB; sweep_range(cur); have_data=0; sw_i=0;
+  rf_on=ui_meas_hook&&sw0>=50u; cab_header(); cab_show(); for(int i=0;i<6;i++) cab_side(i); }
+static void cab_leave(void){                    /* remember type, units, test and band in the cable cal record (only if one is saved) */
+  if(!ui_store_ptr||!bst[CB].saved) return; const rec_t*r=rec_ok(bslot(CB));
+  if(r&&r->pad[0]==cab_t&&r->pad[1]==(cab_m|cab_mode<<1)&&r->pad[2]==cab_lb) return;
+  band_save(CB); }
 /* ---------- navigation ---------- */
 
 /* ---------- DRONE SCAN (test build): receive-only power sweep through port 2 ----------
@@ -475,19 +602,19 @@ static void scan_step(void){
     { uint8_t v[SWC]; for(int c=0;c<SWC;c++){ float d=sp_v[2*c]; if(sp_v[2*c+1]>d) d=sp_v[2*c+1]; d=(d-sp_floor)*4.f; v[c]=(uint8_t)(d<0.f?0.f:d>255.f?255.f:d); } wf_push(v,SWC); scan_wf_draw(); }
     for(int i=0;i<NSP;i++) sp_bar(i);
     sp_readout(); } }
-static int nitems(void){ return screen==S_GRID?NPG+4:screen==S_BAND||screen==S_SCAN?6:screen==S_MENU?NMENU:screen==S_RFID?grp_n[grp]+1:16; }
-static rect_t item_rect(int i){ return screen==S_GRID?grid_rect(i):screen==S_BAND||screen==S_SCAN?side_rect(i):screen==S_MENU?menu_rect(i):screen==S_RFID?grp_rect(i):key_rect(i); }
-static void item_draw(int i){ if(screen==S_GRID)grid_item(i); else if(screen==S_SCAN)scan_side(i); else if(screen==S_BAND)side_item(i); else if(screen==S_MENU)menu_item(i); else if(screen==S_RFID)grp_item(i); else button(key_rect(i),key_lbl[i],0,3,i==focus,0); }
+static int nitems(void){ return screen==S_GRID?NPG+4:screen==S_BAND||screen==S_SCAN||screen==S_CABLE?6:screen==S_MENU?NMENU:screen==S_RFID?grp_n[grp]+1:16; }
+static rect_t item_rect(int i){ return screen==S_GRID?grid_rect(i):screen==S_BAND||screen==S_SCAN||screen==S_CABLE?side_rect(i):screen==S_MENU?menu_rect(i):screen==S_RFID?grp_rect(i):key_rect(i); }
+static void item_draw(int i){ if(screen==S_GRID)grid_item(i); else if(screen==S_SCAN)scan_side(i); else if(screen==S_CABLE)cab_side(i); else if(screen==S_BAND)side_item(i); else if(screen==S_MENU)menu_item(i); else if(screen==S_RFID)grp_item(i); else button(key_rect(i),key_lbl[i],0,3,i==focus,0); }
 static void go(int s,int f){ screen=s; focus=f; cal_step=0; mk_mode=0;
-  if(s==S_BAND) sweep_range(cur);
-  rf_on=ui_meas_hook&&s==S_BAND&&sw0>=50u; meas_err=0;
-  if(ui_rf_hook&&!rf_on) ui_rf_hook(0); if(s==S_GRID)grid_draw(); else if(s==S_BAND)band_draw(); else if(s==S_MENU)menu_draw(); else if(s==S_RFID)grp_draw(); else if(s==S_SCAN)scan_draw(); else custom_draw(); }
+  if(s==S_BAND||s==S_CABLE) sweep_range(cur);
+  rf_on=ui_meas_hook&&(s==S_BAND||s==S_CABLE)&&sw0>=50u; meas_err=0;
+  if(ui_rf_hook&&!rf_on) ui_rf_hook(0); if(s==S_GRID)grid_draw(); else if(s==S_BAND)band_draw(); else if(s==S_MENU)menu_draw(); else if(s==S_RFID)grp_draw(); else if(s==S_SCAN)scan_draw(); else if(s==S_CABLE)cab_draw(); else custom_draw(); }
 static void activate(int i){ bstate_t*s=&bst[cur];
   if(screen==S_GRID){
-    if(i<NPG){ int k=page_list[pg][i]; if(k==P_SCAN){ go(S_SCAN,0); return; } if(k==P_RFID||k==P_MESH){ grp=k==P_RFID?0:1; go(S_RFID,0); } else { cur=k; go(S_BAND,0); } return; }
+    if(i<NPG){ int k=page_list[pg][i]; if(k==P_SCAN){ go(S_SCAN,0); return; } if(k==P_CABLE){ cab_enter(0); return; } if(k==P_RFID||k==P_MESH){ grp=k==P_RFID?0:1; go(S_RFID,0); } else { cur=k; go(S_BAND,0); } return; }
     int j=i-NPG;
     if(j==0||j==3){ pg^=1; go(S_GRID,NPG+j); }                        /* < and > flip the page; focus stays on the arrow */
-    else if(j==1){ fld[0][0]=fld[1][0]=0; fsel=0; go(S_CUSTOM,0); }
+    else if(j==1){ kp_len=0; fld[0][0]=fld[1][0]=0; fsel=0; go(S_CUSTOM,0); }
     else go(S_MENU,0);
     return; }
   if(screen==S_SCAN){
@@ -498,6 +625,14 @@ static void activate(int i){ bstate_t*s=&bst[cur];
     else if(i==3){ sc_gain=(sc_gain+1)%4; scan_side(3); scan_restart(); }
     else if(i==4){ sc_thr=(sc_thr+1)%3; scan_side(4); if(sc_have){ sp_axes(); for(int k=0;k<NSP;k++) sp_bar(k); sp_readout(); } }
     else { int p=grid_pos(P_SCAN); go(S_GRID,p>=0?p:NPG+1); }
+    return; }
+  if(screen==S_CABLE){
+    if(i==0){ cab_t=(cab_t+1)%NCAB; co_ok=cs_ok=0; m_z0=0.f; cab_header(); cab_side(0); if(have_data) cab_result(); }
+    else if(i==1){ cab_mode^=1; cab_retarget(); }
+    else if(i==2){ if(cab_mode){ cab_lb=(cab_lb+1)%NCABB; cab_retarget(); } else { cab_m^=1; cab_side(2); cab_side(4); if(have_data) cab_show(); } }
+    else if(i==3){ if(ui_meas_hook&&!rf_on){ toast("NOT AVAILABLE ON THIS BAND YET",WARN); return; } cal_step=1; toast(cal_msg[1],FOCUS); }
+    else if(i==4){ kp_len=1; fld[0][0]=fld[1][0]=0; fsel=0; go(S_CUSTOM,0); }
+    else { cab_leave(); int p=grid_pos(P_CABLE); go(S_GRID,p>=0?p:NPG+1); }
     return; }
   if(screen==S_RFID){ if(i<grp_n[grp]){ cur=grp_first[grp]+i; go(S_BAND,0); } else { int p=grid_pos(grp_pad[grp]); go(S_GRID,p); } return; }
   if(screen==S_BAND){
@@ -535,32 +670,37 @@ static void activate(int i){ bstate_t*s=&bst[cur];
     else if(i==6){ menu_item(6); }                               /* press to re-read */
     else if(i==5){ if(fast){ fast=0; avg_i=0; } else if(avg_i==0) fast=1; else avg_i=(avg_i+1)%3;
       set_save(); menu_item(5); gfx_fill(10,420,780,40,BG); gfx_text(14,426,fast?"QUICKEST, A LITTLE MORE NOISE":avg_i?"STEADIER TRACE, SLOWER SWEEP":"STANDARD SPEED AND NOISE",3,ACC,BG); }
-    else if(i==1){ static int armed; int n=0; for(int k=0;k<=NBANDS;k++) n+=bst[k].saved;
+    else if(i==1){ static int armed; int n=0; for(int k=0;k<=CB;k++) n+=bst[k].saved;
       if(!armed){ armed=1; char t[40]; char*q=put_u(t,(uint32_t)n); q=put_s(q," SAVED - PRESS AGAIN TO CLEAR ALL"); *q=0; gfx_text(14,426,t,3,WARN,BG); return; }
       armed=0; static const uint32_t zero=0; int e=0;
-      for(int k=0;k<=NBANDS;k++){ if(bst[k].saved&&ui_store_write) e|=ui_store_write(bslot(k),&zero,4); bst[k].cal_done=0; bst[k].saved=0; }
+      for(int k=0;k<=CB;k++){ if(bst[k].saved&&ui_store_write) e|=ui_store_write(bslot(k),&zero,4); bst[k].cal_done=0; bst[k].saved=0; }
       gfx_text(14,426,e?"CLEAR FAILED":"ALL CALIBRATIONS CLEARED",3,e?WARN:ACC,BG); }
     else if(i==7&&ui_diag_hook){ ui_diag_hook(); menu_draw(); }
-    else gfx_text(14,426,i==7?(ui_about_text?ui_about_text:"JOAT SDR V1.3 - J0AT.COM"):"COMING IN THE NEXT BUILD",3,i==7?ACC:WARN,BG);
+    else gfx_text(14,426,i==7?(ui_about_text?ui_about_text:"JOAT SDR V1.4 - J0AT.COM"):"COMING IN THE NEXT BUILD",3,i==7?ACC:WARN,BG);
     return; }
   /* custom keypad */
   char*f=fld[fsel]; int n=0; while(f[n])n++; const char*k=key_lbl[i];
-  if(i==3){ if(n)f[n-1]=0; } else if(i==7){ f[0]=0; } else if(i==11){ fsel^=1; }
-  else if(i==15){ go(S_GRID,NPG+1); return; }
+  if(i==3){ if(n)f[n-1]=0; } else if(i==7){ f[0]=0; } else if(i==11){ if(!kp_len) fsel^=1; }
+  else if(i==15){ if(kp_len){ kp_len=0; cab_enter(4); } else go(S_GRID,NPG+1); return; }
+  else if(i==14&&kp_len){ uint32_t a=0; if(!fld[0][0]||parse_khz(fld[0],&a)){ cab_known=(float)a*0.001f*(cab_m?1.f:0.3048f); kp_len=0; cab_enter(4); return; }
+    gfx_fill(10,420,310,50,BG); gfx_text(14,430,"CHECK THE NUMBER",2,WARN,BG); return; }
   else if(i==14){ uint32_t a,b; if(parse_khz(fld[0],&a)&&parse_khz(fld[1],&b)&&a>=100&&b<=6300000&&a<b){ custom.f0=a; custom.f1=b; cur=NBANDS; bst[NBANDS]=(bstate_t){0}; bst[NBANDS].swr_i=ui_rx_mode?0:SWR_DEFAULT; band_load(NBANDS); go(S_BAND,0); return; }
     gfx_fill(10,420,310,50,BG); gfx_text(14,430,"CHECK START/STOP",2,WARN,BG); return; }
   else if(n<8){ f[n]=k[0]; f[n+1]=0; }
   fld_draw(); }
 void ui_event(int ev,int x,int y){
-  if(screen==S_BAND&&cal_step){            /* calibration wizard owns input */
-    if(ev==EV_LEFT){ cal_step=0; sw_i=0; readout(); return; }
+  if((screen==S_BAND||screen==S_CABLE)&&cal_step){            /* calibration wizard owns input */
+    if(ev==EV_LEFT){ cal_step=0; sw_i=0; if(screen==S_CABLE) toast("CAL CANCELLED",WARN); else readout(); return; }
     if(ev==EV_OK||ev==EV_TOUCH){
       if(ui_meas_hook){                    /* measure the standard that is fitted now: two sweeps, averaged */
         toast(cal_step==1?"MEASURING OPEN...":cal_step==2?"MEASURING SHORT...":"MEASURING LOAD...",TXT);
         float(*c)[2]=calv[cur][cal_step-1];
-        for(int i=0;i<NPT;i++){ float a,b,c2,d; if(ui_meas_hook(pt_khz(i),&a,&b)||ui_meas_hook(pt_khz(i),&c2,&d)){ cal_step=0; meas_err=1; band_header(); toast("RECEIVER ERROR - CAL STOPPED",WARN); return; }
+        for(int i=0;i<NPT;i++){ float a,b,c2,d; if(ui_meas_hook(pt_khz(i),&a,&b)||ui_meas_hook(pt_khz(i),&c2,&d)){ cal_step=0; meas_err=1; hdr(); toast("RECEIVER ERROR - CAL STOPPED",WARN); return; }
           c[i][0]=0.5f*(a+c2); c[i][1]=0.5f*(b+d); } }
-      if(++cal_step>3){ cal_step=0; bst[cur].cal_done=1; bst[cur].saved=0; sw_i=0; band_header(); toast("CAL DONE - PRESS SAVE TO KEEP",ACC); } else toast(cal_msg[cal_step],FOCUS); }
+      if(++cal_step>3){ cal_step=0; bst[cur].cal_done=1; bst[cur].saved=0; sw_i=0;
+        if(screen==S_CABLE){ have_data=0; int e=ui_store_write?band_save(cur):0; sweep_range(cur); bst[cur].saved=ui_store_write&&!e; cab_header(); cab_show();
+          toast(e?"CAL DONE - SAVE FAILED":"CAL SAVED - NOW FIT THE CABLE",e?WARN:ACC); }
+        else { band_header(); toast("CAL DONE - PRESS SAVE TO KEEP",ACC); } } else toast(cal_msg[cal_step],FOCUS); }
     return; }
   if(screen==S_BAND&&(have_data||!ui_meas_hook)&&(bst[cur].cal_done||!ui_meas_hook)){
     if(ev==EV_TOUCH&&x>=CX&&x<600&&y>=CY&&y<CY+CH){            /* touch on the chart puts the marker there */
@@ -581,23 +721,25 @@ void ui_event(int ev,int x,int y){
   else if(ev==EV_TOUCH){ for(int i=0;i<n;i++) if(hit(item_rect(i),x,y)){ focus=i; if(old!=i){ item_draw(old); item_draw(i);} activate(i); return; } return; }
   if(old!=focus){ item_draw(old); item_draw(focus); } }
 void (*ui_touch_cal_hook)(void);
-int ui_band_active(void){ return (screen==S_BAND&&!cal_step&&rf_on)||(screen==S_SCAN&&ui_scan_hook); }
+int ui_band_active(void){ return ((screen==S_BAND||screen==S_CABLE)&&!cal_step&&rf_on)||(screen==S_SCAN&&ui_scan_hook); }
 int ui_sweep_step(void){                    /* one sweep point per call; redraws when a sweep completes. Returns 1 while sweeping. */
   if(!ui_band_active()) return 0;
   if(screen==S_SCAN){ scan_step(); return 1; }
   float re=0.f,im=0.f; int n=1<<avg_i;
-  for(int k=0;k<n;k++){ float a,b; if(ui_meas_hook(pt_khz(sw_i),&a,&b)){ if(!meas_err){ meas_err=1; band_header(); } return 1; } re+=a; im+=b; }
+  for(int k=0;k<n;k++){ float a,b; if(ui_meas_hook(pt_khz(sw_i),&a,&b)){ if(!meas_err){ meas_err=1; hdr(); } return 1; } re+=a; im+=b; }
   re/=(float)n; im/=(float)n;
-  if(meas_err){ meas_err=0; band_header(); }
+  if(meas_err){ meas_err=0; hdr(); }
   r_re[sw_i]=re; r_im[sw_i]=im; apply_cal(sw_i);
+  if(screen==S_CABLE){ if(++sw_i>=NPT){ sw_i=0; have_data=1; cab_result(); } else gfx_fill(0,49,(600*sw_i)/NPT,3,DIM); return 1; }
   if(++sw_i>=NPT){ sw_i=0; have_data=1; wf_push_band(); chart_refresh(); readout();
     if(ui_ms_hook){ uint32_t t=ui_ms_hook(); if(sw_ms!=-2){ int ms=(int)(t-sw_t0); char b[20]; char*e=put_s(b,"SWEEP "); e=put_fix2(e,ms/1000.f); e=put_s(e," S"); *e=0;
       gfx_fill(LCD_W-190,26,180,16,BG); gfx_text(LCD_W-10-gfx_textw(b,2),26,b,2,DIM,BG); } sw_t0=t; sw_ms=0; } }
   return 1; }
 #ifdef HOST
+void cab_dbg(float*len,float*trt,float*z0,float*loss,int*end,int*ok){ *len=m_len; *trt=m_trt; *z0=m_z0; *loss=m_loss; *end=m_end; *ok=m_ok; }
 void ui_dbg(int i,float*re,float*im,unsigned*khz){ *re=g_re[i]; *im=g_im[i]; *khz=pt_khz(i); }
 #endif
 int ui_gain(void){ return bst[cur].swr_i; }
-void ui_splash(void){ for(int i=0;i<=NBANDS;i++) bst[i].swr_i=ui_rx_mode?0:SWR_DEFAULT; set_load(); if(ui_bl_hook) ui_bl_hook(bright); bands_load(); splash(); delay_ms(3000); }
+void ui_splash(void){ for(int i=0;i<=CB;i++) bst[i].swr_i=ui_rx_mode?0:SWR_DEFAULT; set_load(); if(ui_bl_hook) ui_bl_hook(bright); bands_load(); splash(); delay_ms(3000); }
 void ui_home(void){ go(S_GRID,0); }
 void ui_start(void){ ui_splash(); ui_home(); }
