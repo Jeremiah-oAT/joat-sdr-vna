@@ -1,3 +1,5 @@
+/* JoAT SDR firmware for the NanoVNA-F V3 - https://j0at.com
+   Copyright (C) 2026 JoAT. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 #include <stdio.h>
 #include <string.h>
 #include "hal.h"
@@ -114,7 +116,11 @@ static int cab_main(void){
   ui_event(EV_TOUCH,SIDE(5)); snap("cab_back");
   ui_event(EV_TOUCH,PAD(2,2)); snap("cab_again");
   printf("oob=%ld\n",oob); return 0; }
-int main(int argc,char**argv){ if(argc>1&&argv[1][0]=='c') return cab_main(); if(argc>1&&argv[1][0]=='w') return wf_main(); if(argc>1&&argv[1][0]=='s') return scan_main(); if(argc>1) return shots_main();
+static FILE*mirf; static void mir_file(const uint8_t*b,int n){ fwrite(b,1,(size_t)n,mirf); }
+static void last_ppm(void){ if(mirf){ fclose(mirf); mirf=0; FILE*f=fopen("final.ppm","wb"); fprintf(f,"P6\n800 480\n255\n");
+  for(int y=0;y<480;y++)for(int x=0;x<800;x++){uint16_t c=fb[y][x]; fputc((c>>11)<<3,f);fputc(((c>>5)&63)<<2,f);fputc((c&31)<<3,f);} fclose(f); } }
+int main(int argc,char**argv){
+  if(getenv("JV_MIRROR")){ mirf=fopen(getenv("JV_MIRROR"),"wb"); gfx_mirror=mir_file; gfx_mirror_header(); atexit(last_ppm); } if(argc>1&&argv[1][0]=='c') return cab_main(); if(argc>1&&argv[1][0]=='w') return wf_main(); if(argc>1&&argv[1][0]=='s') return scan_main(); if(argc>1) return shots_main();
   gfx_lcd_init(); ui_start(); snap("grid");
   rep(EV_RIGHT,5); ui_event(EV_OK,0,0); snap("band_swr");           /* 20M via buttons */
   ui_event(EV_TOUCH,700,156); snap("band_swr_scale");               /* SCALE */

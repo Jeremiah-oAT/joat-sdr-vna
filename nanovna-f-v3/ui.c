@@ -1,3 +1,5 @@
+/* JoAT SDR firmware for the NanoVNA-F V3 - https://j0at.com
+   Copyright (C) 2026 JoAT. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 /* JoAT SDR UI for NanoVNA-F V3 - preview build: layout + navigation, demo trace data (no RF yet) */
 #include "gfx.h"
 #include "hal.h"
@@ -81,11 +83,17 @@ static void logo(const int16_t c[][4],int n,int ox,int oy){
   for(int i=0;i<n;i++) gfx_fill(ox+(c[i][0]+20)/2,oy+(c[i][1]+20)/2,c[i][2]/2,c[i][3]/2,RGB(58,58,58));     /* drop shadow */
   for(int i=0;i<n;i++) gfx_fill(ox+c[i][0]/2,oy+c[i][1]/2,c[i][2]/2,c[i][3]/2,BG);                           /* knock-out */
   for(int i=0;i<n;i++) gfx_fill(ox+c[i][0]/2,oy+c[i][1]/2,(c[i][2]-9)/2,(c[i][3]-9)/2,RGB(255,255,255)); }
+static const uint32_t qr_j0at[21]={0x1FD17F,0x105741,0x17525D,0x174E5D,0x17515D,0x104F41,0x1FD57F,0x000B00,0x13F197,0x1E8520,0x1774A8,0x0F26E6,0x18FC1B,0x001D2C,0x1FDD1E,0x10512D,0x1757AC,0x175B74,0x17478B,0x104EE6,0x1FD7CA};   /* "HTTPS://J0AT.COM", QR version 1-M (made with OpenCV, decode-checked) */
+void ui_qr(int x,int y,int m){                  /* QR code with a 2-module white quiet zone: (21+4)*m pixels square */
+  gfx_fill(x,y,25*m,25*m,RGB(255,255,255));
+  for(int r=0;r<21;r++) for(int c=0;c<21;){ if(!((qr_j0at[r]>>(20-c))&1)){ c++; continue; }
+    int c0=c; while(c<21&&((qr_j0at[r]>>(20-c))&1)) c++; gfx_fill(x+(2+c0)*m,y+(2+r)*m,(c-c0)*m,m,RGB(0,0,0)); } }
 static void splash(void){
   gfx_fill(0,0,LCD_W,LCD_H,BG);
   logo(logo_joat,logo_joat_n,72,6); logo(logo_sdr,logo_sdr_n,130,200);
   const char*t="ANTENNA ANALYZER"; gfx_text((LCD_W-gfx_textw(t,3))/2,410,t,3,ACC,BG);
-  const char*v="NANOVNA-F V3  -  V1.4"; gfx_text((LCD_W-gfx_textw(v,2))/2,448,v,2,DIM,BG); }
+  const char*v="NANOVNA-F V3  -  V1.5"; gfx_text((LCD_W-gfx_textw(v,2))/2,448,v,2,DIM,BG);
+  ui_qr(682,282,4); gfx_text(684,390,"J0AT.COM",2,ACC,BG); }
 /* ---------- band grid: two pages of pads, then < CUSTOM MENU > along the bottom ---------- */
 #define P_RFID (-1)
 #define P_MESH (-2)
@@ -676,7 +684,7 @@ static void activate(int i){ bstate_t*s=&bst[cur];
       for(int k=0;k<=CB;k++){ if(bst[k].saved&&ui_store_write) e|=ui_store_write(bslot(k),&zero,4); bst[k].cal_done=0; bst[k].saved=0; }
       gfx_text(14,426,e?"CLEAR FAILED":"ALL CALIBRATIONS CLEARED",3,e?WARN:ACC,BG); }
     else if(i==7&&ui_diag_hook){ ui_diag_hook(); menu_draw(); }
-    else gfx_text(14,426,i==7?(ui_about_text?ui_about_text:"JOAT SDR V1.4 - J0AT.COM"):"COMING IN THE NEXT BUILD",3,i==7?ACC:WARN,BG);
+    else gfx_text(14,426,i==7?(ui_about_text?ui_about_text:"JOAT SDR V1.5 - J0AT.COM"):"COMING IN THE NEXT BUILD",3,i==7?ACC:WARN,BG);
     return; }
   /* custom keypad */
   char*f=fld[fsel]; int n=0; while(f[n])n++; const char*k=key_lbl[i];
@@ -742,4 +750,5 @@ void ui_dbg(int i,float*re,float*im,unsigned*khz){ *re=g_re[i]; *im=g_im[i]; *kh
 int ui_gain(void){ return bst[cur].swr_i; }
 void ui_splash(void){ for(int i=0;i<=CB;i++) bst[i].swr_i=ui_rx_mode?0:SWR_DEFAULT; set_load(); if(ui_bl_hook) ui_bl_hook(bright); bands_load(); splash(); delay_ms(3000); }
 void ui_home(void){ go(S_GRID,0); }
+void ui_redraw(void){ go(screen,focus); }
 void ui_start(void){ ui_splash(); ui_home(); }

@@ -1,3 +1,5 @@
+/* JoAT SDR firmware for the NanoVNA-F V3 - https://j0at.com
+   Copyright (C) 2026 JoAT. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 /* Generated from stock fw 0.6.0 routine 0x0801826c (panel ID B0 80 00, NT35510-style) */
 #include <stdint.h>
 const uint16_t lcd_init_tab[] = {

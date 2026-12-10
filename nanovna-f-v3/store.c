@@ -1,3 +1,5 @@
+/* JoAT SDR firmware for the NanoVNA-F V3 - https://j0at.com
+   Copyright (C) 2026 JoAT. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 /* Settings and calibration storage in the MCU's own flash.
    Area: 0x08070000..0x0807FFFF (32 slots of one 2 KB sector each). The stock 0.6.0 image ends at 0x08049B84 and never
    writes the internal flash (no unlock keys anywhere in it), so nothing of stock's lives here; the bootloader is at

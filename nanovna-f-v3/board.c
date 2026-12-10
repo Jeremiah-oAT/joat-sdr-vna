@@ -1,3 +1,5 @@
+/* JoAT SDR firmware for the NanoVNA-F V3 - https://j0at.com
+   Copyright (C) 2026 JoAT. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 /* Board support for NanoVNA-F V3 Rev.D (AT32F403AVGT7). Pin map recovered from stock fw 0.6.0. */
 #include "hal.h"
 #define R32(a) (*(volatile uint32_t*)(a))

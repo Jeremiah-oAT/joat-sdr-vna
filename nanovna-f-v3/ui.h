@@ -1,3 +1,5 @@
+/* JoAT SDR firmware for the NanoVNA-F V3 - https://j0at.com
+   Copyright (C) 2026 JoAT. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 #pragma once
 enum { EV_NONE, EV_LEFT, EV_RIGHT, EV_OK, EV_TOUCH };
 void ui_start(void);              /* splash, then band grid */
@@ -22,3 +24,5 @@ extern const void*(*ui_store_ptr)(int slot);
 extern void (*ui_bl_hook)(int level);
 extern unsigned (*ui_batt_hook)(void);
 void ui_batt_refresh(void);
+void ui_qr(int x,int y,int m);   /* J0AT.COM QR code, (25*m) px square */
+void ui_redraw(void);              /* draw the current screen again from scratch */

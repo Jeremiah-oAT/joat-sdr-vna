@@ -1,3 +1,5 @@
+/* JoAT SDR firmware for the NanoVNA-F V3 - https://j0at.com
+   Copyright (C) 2026 JoAT. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 /* Synthesizer control for NanoVNA-F V3. The stock firmware (0.6.0) reads PC12 at boot and supports two chipsets:
      strap 1: 2 x LMX2572 on SPI2 (PB13 clock, PB15 data), chip selects PE3 (source) and PE2 (LO)   <- Rev.D unit
      strap 0: 2 x MAX2870, bit-banged on port E

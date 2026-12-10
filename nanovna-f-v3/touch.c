@@ -1,3 +1,5 @@
+/* JoAT SDR firmware for the NanoVNA-F V3 - https://j0at.com
+   Copyright (C) 2026 JoAT. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 /* XPT2046 resistive touch on SPI1 (remapped to PB3/PB4/PB5), CS = PD6, pen-down = PB6 low.
    Protocol and pins taken from stock fw 0.6.0 (0x0801c5a0 / 0x0801c5f8): commands 0xD0 and 0x90, 12-bit result. */
 #include "touch.h"

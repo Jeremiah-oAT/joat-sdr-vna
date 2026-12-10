@@ -1,3 +1,5 @@
+/* JoAT SDR firmware for the NanoVNA-F V3 - https://j0at.com
+   Copyright (C) 2026 JoAT. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 /* Receiver bring-up for NanoVNA-F V3 Rev.D.
    Chain (from stock fw 0.6.0): RF x LO1 (LMX #2 at f + 44.99 MHz) -> ~45 MHz filter -> x LO2 (MS5351 "A", CLK0 = 44.84 MHz)
    -> 150 kHz -> op-amp -> PA6 = ADC1 channel 6, sampled continuously with DMA.

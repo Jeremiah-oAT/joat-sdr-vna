@@ -1,3 +1,5 @@
+/* JoAT SDR firmware for the NanoVNA-F V3 - https://j0at.com
+   Copyright (C) 2026 JoAT. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 /* LMX2572 register image R125..R1 written by stock fw 0.6.0 at 0x0801a370 (24-bit words: 7-bit address, 16-bit data) */
 #include <stdint.h>
 const uint32_t lmx_init_tab[125]={

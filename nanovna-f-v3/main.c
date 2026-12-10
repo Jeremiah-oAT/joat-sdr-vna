@@ -1,3 +1,5 @@
+/* JoAT SDR firmware for the NanoVNA-F V3 - https://j0at.com
+   Copyright (C) 2026 JoAT. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 #include "hal.h"
 #include "gfx.h"
 #include "ui.h"
@@ -5,6 +7,7 @@
 #include "rf.h"
 #include "rx.h"
 #include "store.h"
+#include "usb.h"
 #define POLL_MS 5
 #define DEBOUNCE 4
 #define REPEAT_FIRST 700
@@ -76,7 +79,7 @@ static const char* rfdrv(int press){
 static char* put_h4(char*p,unsigned v){ for(int i=12;i>=0;i-=4){ unsigned d=(v>>i)&15u; *p++=(char)(d<10?'0'+d:'A'+d-10); } return p; }
 static void diag(void){
   char t[64]; char*e;
-  gfx_fill(0,0,LCD_W,LCD_H,BG); gfx_text(20,14,"JOAT SDR - V1.4 DIAGNOSTICS",3,ACC,BG);
+  gfx_fill(0,0,LCD_W,LCD_H,BG); gfx_text(20,14,"JOAT SDR - V1.5 DIAGNOSTICS",3,ACC,BG);
   e=put_s(t,"STRAP PC12   PULL-DOWN "); e=put_i(e,rf_strap_pd()); e=put_s(e,"   PULL-UP "); e=put_i(e,rf_strap_pu()); *e=0; gfx_text(20,70,t,3,TXT,BG);
   e=put_s(t,"DRIVER IN USE  "); e=put_s(e,rf_strap()?"LMX2572":"MAX2870"); e=put_s(e,drv_mode<0?"  (AUTO)":"  (FORCED)"); *e=0; gfx_text(20,110,t,3,TXT,BG);
   if(rf_strap()){ unsigned a=rf_lmx_readback(1,44), b=rf_lmx_readback(2,44), c=rf_lmx_readback(1,125);
@@ -84,17 +87,39 @@ static void diag(void){
   else gfx_text(20,150,"LMX READBACK  (MAX DRIVER ACTIVE)",3,TXT,BG);
   e=put_s(t,"CLOCK GEN A "); e=put_s(e,(rx_ack()&1)?"OK":"NO ACK"); e=put_s(e,"   B "); e=put_s(e,(rx_ack()&2)?"OK":"NO ACK"); e=put_s(e,board_xtal?"   XTAL OK":"   XTAL FAIL"); *e=0; gfx_text(20,230,t,3,TXT,BG);
   e=put_s(t,"LAST RECEIVER STATUS "); e=put_i(e,last_err); e=put_s(e,"  (0 OK, 1 ADC, 2 NO SIGNAL)"); *e=0; gfx_text(20,270,t,2,TXT,BG);
-  gfx_text(20,440,"TOUCH THE SCREEN OR PRESS A BUTTON TO GO BACK",2,WARN,BG);
+  ui_qr(640,300,5); gfx_text(652,432,"J0AT.COM",2,ACC,BG);
+  gfx_text(20,456,"TOUCH THE SCREEN OR PRESS A BUTTON TO GO BACK",2,WARN,BG);
   while(buttons()||touch_pen()) delay_ms(10);
   for(;;){ unsigned p=rf_pins();
     e=put_s(t,"PINS LIVE   PD3 "); e=put_i(e,p&1); e=put_s(e,"   PD12 "); e=put_i(e,(p>>1)&1); e=put_s(e,"   PB14 "); e=put_i(e,(p>>2)&1); *e=0; gfx_text(20,190,t,3,TXT,BG);
     if(buttons()||touch_pen()) break; delay_ms(100); }
   while(buttons()||touch_pen()) delay_ms(10); delay_ms(150); }
+/* ---------- USB: screen mirror and remote control for viewer/joatview.py ---------- */
+static int mir_resync;
+static void mir_sink(const uint8_t*b,int n){               /* wait for room; if the host stops reading, drop out and redraw once it catches up */
+  uint32_t t0=board_ms();
+  while(!usb_write(b,n)){ if(!usb_ready()||board_ms()-t0>250u){ gfx_mirror=0; mir_resync=usb_ready(); return; } } }
+static void mir_start(void){ gfx_mirror=mir_sink; gfx_mirror_header(); ui_redraw(); }
+static void usb_task(void){
+  static uint8_t cmd[5]; static int cn;
+  if(gfx_mirror&&!usb_ready()){ gfx_mirror=0; mir_resync=0; }
+  if(mir_resync&&usb_ready()&&usb_tx_empty()){ mir_resync=0; mir_start(); }
+  int c;
+  while((c=usb_getc())>=0){
+    if(!cn&&c!='S'&&c!='X'&&c!='t'&&c!='b'&&c!='V') continue;       /* ignore line endings and stray bytes */
+    cmd[cn++]=(uint8_t)c;
+    int need=cmd[0]=='t'?5:cmd[0]=='b'?2:1; if(cn<need) continue; cn=0;
+    if(cmd[0]=='S'){ if(usb_ready()) mir_start(); }                 /* start mirroring: header, then the whole screen */
+    else if(cmd[0]=='X'){ gfx_mirror=0; mir_resync=0; }             /* stop */
+    else if(cmd[0]=='t'){ int x=cmd[1]|cmd[2]<<8, y=cmd[3]|cmd[4]<<8; if(x<LCD_W&&y<LCD_H) ui_event(EV_TOUCH,x,y); }   /* tap */
+    else if(cmd[0]=='b'){ if(cmd[1]>=1&&cmd[1]<=3) ui_event(cmd[1]==1?EV_LEFT:cmd[1]==2?EV_OK:EV_RIGHT,0,0); }        /* button */
+    else if(cmd[0]=='V'&&!gfx_mirror){ static const char v[]="JOAT SDR NANOVNA-F V3 V1.5\r\n"; usb_write((const uint8_t*)v,(int)sizeof v-1); } } }
 int main(void){
-  board_init(); touch_init(); gfx_lcd_init(); rf_init(-1); rx_init();
+  board_init(); touch_init(); gfx_lcd_init(); rf_init(-1); rx_init(); usb_init();
   tcal_load(); ui_store_write=store_write; ui_store_ptr=store_ptr; ui_bl_hook=board_backlight; ui_batt_hook=board_batt_mv; ui_touch_cal_hook=calibrate; ui_rf_hook=rf_off; ui_meas_hook=meas; ui_diag_hook=diag; ui_scan_hook=scan_meas; ui_ms_hook=board_ms; ui_start();
   uint32_t stable=buttons(), cand=stable, cnt=0, held=0; int pen=0, pcnt=0, in_band=0;
   for(;;){
+    usb_task();
     if(ui_band_active()){                    /* live sweep: one point per pass, inputs checked between points */
       ui_sweep_step();
       uint32_t b=buttons(); int x,y; static uint32_t pb; static int hold;

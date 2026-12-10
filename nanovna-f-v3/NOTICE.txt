@@ -1,8 +1,0 @@
-JoAT SDR firmware for the NanoVNA-F V3 - https://j0at.com
-Copyright (C) 2026 JoAT.
-
-This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
-License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
-version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
-warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the LICENSE file for details.
-(Licensed this way from 12 December 2026; this applies to this release too.)
