@@ -92,7 +92,7 @@ static void splash(void){
   gfx_fill(0,0,LCD_W,LCD_H,BG);
   logo(logo_joat,logo_joat_n,72,6); logo(logo_sdr,logo_sdr_n,130,200);
   const char*t="ANTENNA ANALYZER"; gfx_text((LCD_W-gfx_textw(t,3))/2,410,t,3,ACC,BG);
-  const char*v="NANOVNA-F V3  -  V1.5"; gfx_text((LCD_W-gfx_textw(v,2))/2,448,v,2,DIM,BG);
+  const char*v="NANOVNA-F V3  -  V1.6"; gfx_text((LCD_W-gfx_textw(v,2))/2,448,v,2,DIM,BG);
   ui_qr(682,282,4); gfx_text(684,390,"J0AT.COM",2,ACC,BG); }
 /* ---------- band grid: two pages of pads, then < CUSTOM MENU > along the bottom ---------- */
 #define P_RFID (-1)
@@ -684,7 +684,7 @@ static void activate(int i){ bstate_t*s=&bst[cur];
       for(int k=0;k<=CB;k++){ if(bst[k].saved&&ui_store_write) e|=ui_store_write(bslot(k),&zero,4); bst[k].cal_done=0; bst[k].saved=0; }
       gfx_text(14,426,e?"CLEAR FAILED":"ALL CALIBRATIONS CLEARED",3,e?WARN:ACC,BG); }
     else if(i==7&&ui_diag_hook){ ui_diag_hook(); menu_draw(); }
-    else gfx_text(14,426,i==7?(ui_about_text?ui_about_text:"JOAT SDR V1.5 - J0AT.COM"):"COMING IN THE NEXT BUILD",3,i==7?ACC:WARN,BG);
+    else gfx_text(14,426,i==7?(ui_about_text?ui_about_text:"JOAT SDR V1.6 - J0AT.COM"):"COMING IN THE NEXT BUILD",3,i==7?ACC:WARN,BG);
     return; }
   /* custom keypad */
   char*f=fld[fsel]; int n=0; while(f[n])n++; const char*k=key_lbl[i];

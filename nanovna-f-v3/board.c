@@ -32,6 +32,10 @@ uint32_t board_ms(void){                 /* milliseconds from the Cortex-M4 cycl
   uint32_t c=R32(0xE0001004u), k=cpu_hz/1000u; rem+=c-last; last=c; acc+=rem/k; rem%=k; return acc; }
 void lcd_cmd(uint16_t reg){ R16(LCD_CMD)=reg; }
 void lcd_dat(uint16_t v){ R16(LCD_DAT)=v; }
+/* read the panel's ID registers (0x0400..0x0402), as in pumatrax's OTM8009A build */
+void board_lcd_id(uint16_t id[3]){
+  for(int i=0;i<3;i++){ lcd_cmd((uint16_t)(0x0400+i)); id[i]=R16(LCD_DAT); }
+}
 uint32_t buttons(void){ uint32_t v=R32(GPIOC+0x08); return ((v>>9)&1u)|((v>>8)&1u)<<1|((v>>7)&1u)<<2; }  /* bit0 left(PC9) bit1 ok(PC8) bit2 right(PC7) */
 int board_xtal;      /* 1 = core clock comes from the 12 MHz crystal (x4 PLL = 48 MHz); 0 = still on the internal RC oscillator */
 /* The internal oscillator is only good to about 1 %, which smears the 150 kHz receive signal across the spectrum.

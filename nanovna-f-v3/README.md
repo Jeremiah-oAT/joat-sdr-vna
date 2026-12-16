@@ -1,8 +1,9 @@
 # JoAT SDR Antenna Analyzer firmware for the NanoVNA-F V3
 
-Version 1.5. A replacement firmware that turns the NanoVNA-F V3 into a simple antenna analyzer:
-pick a band, calibrate once, read SWR and impedance. Version 1.5 adds a live screen view over USB (with taps and
-buttons from the computer or phone) and a J0AT.com QR code on the start-up and About screens.
+Version 1.6. A replacement firmware that turns the NanoVNA-F V3 into a simple antenna analyzer:
+pick a band, calibrate once, read SWR and impedance. Version 1.6 supports every screen variant the stock firmware
+knows, plus the newer one added in stock 0.6.3, with a power-on button chooser for units whose screen comes up split,
+white or blank (see "Screen variants" below).
 
 **Tested on:** NanoVNA-F V3, hardware Rev.D (LMX2572 synthesizers), stock firmware 0.6.0.
 **Checked on that unit:** HF (160 m, 20 m, 15 m), 2 m, 315 MHz, 70 cm, 915 MHz, 2.4 GHz, 5.8 GHz and the three
@@ -11,7 +12,9 @@ within about 0.15 SWR of the stock firmware. In 1.3, FAST and NORMAL sweeps gave
 2.4 GHz and 5.8 GHz, and drone scan picked up a Remote ID beacon (Wi-Fi channel 6 and the Bluetooth advertising
 channels) on 2.4 GHz. In 1.4, a 6 ft RG-174 SMA jumper measured 6.3 ft at spec VF (VF 0.63 against 0.66),
 51 ohm impedance, and 1.13-1.27 dB loss on 70 cm against a 1.10 dB spec. In 1.5, the USB screen view ran on
-an Android phone through the JoAT SDR app, with taps and the three buttons working.
+an Android phone through the JoAT SDR app, with taps and the three buttons working. In 1.6, a Rev.D unit kept its
+usual screen, and a Rev D3 unit whose screen came up split (screen ID 00 80 00) showed a correct picture on the
+TYPE2 set and kept that choice across a firmware update.
 **Not tested:** units with MAX2870 synthesizers (the code is there but has never run on one). ADS-B, 23 cm and
 GPS L1 have not been opened on hardware; they sit between bands that work.
 **Limits:** above about 3 GHz, and on the LF RFID band (100-150 kHz, below the analyzer's rated 1 MHz), use the
@@ -48,10 +51,40 @@ This is not made or supported by the NanoVNA-F manufacturer. Use at your own ris
   the JoAT SDR app's Screen tab shows it on Android over USB-C OTG and on a computer. Click or tap the picture to
   tap the analyzer, use the three on-screen buttons or the keyboard, and save screenshots
 - J0AT.com QR code (1.5) on the start-up screen and, larger, on About / Diagnostics
+- Screen variants (1.6): picks the panel set by screen ID like stock does; LEFT / RIGHT at power-on choose another
 - Brightness, battery level, touch calibration
 
 Not included, on purpose: S21 / transmission measurements, TDR, extra trace formats, the stock PC serial
 commands (NanoVNA-Saver and similar programs do not work with this firmware).
+
+## Screen variants
+
+F V3 units ship with different screen panels. At power-on the firmware reads the screen ID and sends the same
+panel set the stock firmware would. The sets come from stock 0.6.0 and 0.6.3; the OTM8009A set comes from
+pumatrax's community build, using HamRadioDude's NanoVNA-DipStick table.
+
+| Screen ID | Set |
+|---|---|
+| B0 80 00 | B0 (the usual screen; the only set before 1.6) |
+| 00 80 00 | DEFAULT, ALT or TYPE2, by the unit's screen-type flag (see below) |
+| A0 80 xx | A0 |
+| xx 82 xx | 82 |
+| 00 40 00 | OTM8009A |
+| anything else | DEFAULT |
+
+**If the screen comes up split (two half-width copies), white or blank:** hold **LEFT** while switching on to step to
+the next set, **RIGHT** for the previous one. The set's name shows in large letters for 2.5 s and the choice is
+remembered. Order: AUTO, ALT, TYPE2, TYPE2 BRIGHT, DEFAULT, A0, 82, B0, OTM8009A. Don't hold the middle button:
+that is the bootloader's update mode.
+
+For ID 00 80 00 the choice (DEFAULT, ALT or TYPE2) is also written where stock 0.6.3 looks for it (battery-backed
+registers DR9 = 0x25, DR10 = type), so it survives firmware updates and stock 0.6.3 uses it too. Stock 0.6.3 also
+accepts a file `lcd.txt` containing `1` or `2` on the bootloader drive.
+
+Menu > About / Diagnostics shows the screen ID, the set in use, the saved choice and the chip's RAM setting.
+
+Diagnostics also shows the chip's RAM mode (CHIP RAM, from option byte EOPB0) and whether read protection is on,
+read only, to help diagnose units that will not take stock firmware.
 
 ## Installing
 
@@ -115,11 +148,11 @@ No vendor SDK or C library is needed. With clang, lld and llvm-objcopy:
 
     CF="--target=thumbv7em-none-eabihf -mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard -O2 -ffreestanding
         -fno-math-errno -nostdlib -ffunction-sections -fdata-sections"
-    for f in board gfx ui logo lcd_init_tab lmx_init_tab startup main touch rf rx store usb; do clang $CF -c $f.c; done
+    for f in board gfx ui logo lcd_panels lmx_init_tab startup main touch rf rx store usb; do clang $CF -c $f.c; done
     ld.lld -T link.ld --gc-sections *.o -o fw.elf
     llvm-objcopy -O binary fw.elf update.bin
 
-`host.c` builds a desktop simulator of the user interface (`clang -DHOST gfx.c ui.c logo.c lcd_init_tab.c host.c -lm`)
+`host.c` builds a desktop simulator of the user interface (`clang -DHOST gfx.c ui.c logo.c lcd_panels.c host.c -lm`)
 that writes each screen as an image. Set `JV_MIRROR=stream.bin` to also record the USB screen stream, and
 `python3 viewer/joatview.py --replay stream.bin out.png` redraws it.
 

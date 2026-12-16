@@ -272,6 +272,7 @@ def main():
     ap.add_argument('--http', type=int, default=8800, help='browser port (default 8800)')
     ap.add_argument('--scale', type=float, default=1.0, choices=(0.5, 1.0, 2.0), help='window size: 0.5, 1 or 2')
     ap.add_argument('--shot', action='store_true', help='save one screenshot and exit')
+    ap.add_argument('--id', action='store_true', help='print the firmware version and screen ID, then exit (V1.6 and later)')
     ap.add_argument('--replay', nargs=2, metavar=('STREAM', 'OUT'), help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.replay: replay(*a.replay); return
@@ -280,6 +281,13 @@ def main():
     port = a.port or find_port()
     if not port: sys.exit('No JoAT SDR analyzer found. Is it plugged in, switched on and running V1.5 or later?')
     print('Connecting to', port)
+    if a.id:                                   # works even when the analyzer's own screen shows nothing
+        import serial
+        with serial.Serial(port, 115200, timeout=1) as s:
+            s.dtr = True; s.write(b'X'); time.sleep(0.3); s.reset_input_buffer()
+            s.write(b'V'); time.sleep(0.3); s.write(b'I'); time.sleep(0.5)
+            print(s.read(4096).decode('ascii', 'replace').strip() or 'No answer (firmware older than V1.6?)')
+        return
     screen = Screen(); link = Link(port, screen)
     if a.shot:
         t0 = time.time()

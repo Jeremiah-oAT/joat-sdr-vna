@@ -6,6 +6,7 @@ void lcd_cmd(uint16_t reg);
 void lcd_dat(uint16_t v);
 void delay_ms(uint32_t ms);
 uint32_t board_ms(void);
+void board_lcd_id(uint16_t id[3]);
 uint32_t buttons(void);          /* bit0=PC7 bit1=PC8 bit2=PC9 */
 void board_init(void);
 extern int board_xtal;

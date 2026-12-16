@@ -2,7 +2,7 @@
    Copyright (C) 2026 JoAT. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE) */
 #include "gfx.h"
 #include "hal.h"
-extern const uint16_t lcd_init_tab[];
+extern const uint16_t lcd_nt_b0[];
 static const char fchars[]=" -./0123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ+%()=><,!?";
 static const uint8_t font[][5]={
  {0,0,0,0,0},{0x08,0x08,0x08,0x08,0x08},{0,0x60,0x60,0,0},{0x20,0x10,0x08,0x04,0x02},
@@ -58,8 +58,9 @@ void gfx_circle_clip(int cx,int cy,int r,int kx,int ky,int kr,uint16_t c){
     cpix(cx+y,cy+x,kx,ky,kr,c);cpix(cx-y,cy+x,kx,ky,kr,c);cpix(cx+y,cy-x,kx,ky,kr,c);cpix(cx-y,cy-x,kx,ky,kr,c);
     y++; if(e<0) e+=2*y+1; else { x--; e+=2*(y-x)+1; } }
   mute--; }
-void gfx_lcd_init(void){
-  for(const uint16_t*p=lcd_init_tab;;p+=2){
+void gfx_lcd_init(void){ gfx_lcd_send(lcd_nt_b0); }
+void gfx_lcd_send(const uint16_t*t){
+  for(const uint16_t*p=t;;p+=2){
     if(p[0]==0xFFFF){ if(p[1]==0xFFFF)break; delay_ms(p[1]); continue; }
     lcd_cmd(p[0]); if(p[1]!=0xFFFE) lcd_dat(p[1]); }
   delay_ms(50); }
