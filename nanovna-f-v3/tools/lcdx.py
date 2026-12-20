@@ -1,11 +1,16 @@
 # JoAT SDR firmware for the NanoVNA-F V3 - https://j0at.com
 # Copyright (C) 2026 JoAT. SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE)
-# Usage: DIS=<objdump listing of stock update.bin> BIN=<stock update.bin> python3 lcdx.py <routine address> [delay function address]
+# Usage: DIS=<objdump listing of a stock update.bin> BIN=<that update.bin> python3 lcdx.py <routine address> [delay function address]
+# Make the listing with:
+#   llvm-objcopy -I binary -O elf32-littlearm --rename-section .data=.text,alloc,load,code update.bin s.elf
+#   llvm-objdump -d --triple=thumbv7em --adjust-vma=0x08010000 s.elf > s.dis
 # Walk a stock panel-setup routine in the objdump listing and record the (register, value) writes
 # it makes to the screen bus (command 0x60000000, data 0x6xxxxxxx), straight-line code only.
 import re,sys,struct
-dis=open(__import__('os').environ.get('DIS','/tmp/stock/s.dis')).read().splitlines()
-bin_=open(__import__('os').environ.get('BIN','/tmp/stock/v060/update.bin'),'rb').read(); BASE=0x08010000
+import os
+if 'DIS' not in os.environ or 'BIN' not in os.environ: sys.exit('set DIS and BIN (see the comment at the top)')
+dis=open(os.environ['DIS']).read().splitlines()
+bin_=open(os.environ['BIN'],'rb').read(); BASE=0x08010000
 lines={}
 order=[]
 for l in dis:
