@@ -159,7 +159,7 @@ that writes each screen as an image. Set `JV_MIRROR=stream.bin` to also record t
 ## How it sits in the unit
 
 The image loads at 0x08010000; the bootloader below it is untouched. Settings and calibrations are kept in the
-MCU's own flash at 0x08070000-0x0807FFFF, which the stock firmware does not use.
+MCU's own flash at 0x0806C000-0x0807FFFF, which the stock firmware does not use.
 
 ## License
 
