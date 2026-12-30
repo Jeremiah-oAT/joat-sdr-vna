@@ -19,6 +19,8 @@ int ui_sweep_step(void);
 int ui_fast(void);
 extern uint32_t (*ui_ms_hook)(void);
 extern int (*ui_scan_hook)(unsigned khz,int side,int gain,float*db);
+extern int (*ui_rx_hook)(unsigned khz,int side,int gain,int mode,float*db,float*noise);   /* receive on port 2: 0 ok, 1 no samples, 3 clipped, 9 no LO */
+extern int (*ui_rx_sweep_hook)(unsigned khz,unsigned st,int n,uint8_t*out);   /* n points in half dB, same results as ui_rx_hook */
 extern int (*ui_sig_hook)(unsigned khz,int tone);   /* steady signal on port 1; returns 1 if on */
 extern int (*ui_store_write)(int slot,const void*buf,unsigned len);
 extern const void*(*ui_store_ptr)(int slot);

@@ -42,6 +42,7 @@ static void lmx_init(void){
   for(int i=0;i<125;i++) lmx_write(3,lmx_init_tab[i]);
   delay_ms(10); lmx_write(3,0x00201Cu);
   lmx_off(); }
+static uint32_t lo_cal, lo_div, lo_n, lo_hi;            /* LO chip: VCO kHz at its last calibration, divider, N and upper numerator now set */
 static void lmx_set(int which,uint32_t khz){
   static const uint32_t lim[8]={1600000u,800000u,400000u,200000u,100000u,50000u,25000u,12500u};
   static const uint8_t code[8]={0,1,3,5,7,9,12,14};
@@ -57,6 +58,7 @@ static void lmx_set(int which,uint32_t khz){
   int32_t cap=core[c].cmin-((core[c].cmin-core[c].cmax)*(d/100))/(span/100);
   int32_t dac=core[c].amin+((core[c].amax-core[c].amin)*(d/100))/(span/100);
   uint32_t n=vco/24000u, num=(vco%24000u)*1000u;         /* 24 MHz PFD, denominator 24,000,000 -> 1 Hz steps */
+  if(which&2){ lo_cal=vco; lo_div=div; lo_n=n; lo_hi=num>>16; }
   lmx_write(which,0x4E0001u|((uint32_t)cap<<1));
   lmx_write(which,0x4B0800u|(chd<<6));
   lmx_write(which,0x2DC61Fu|(mux<<11));
@@ -178,6 +180,17 @@ int rf_signal(unsigned khz,int tone){
   if(tone) tone_start(khz);
   return 1; }
 
+/* Scan step for the LO alone, after rf_listen(). Up to 12 MHz above the point where the VCO was last calibrated only the
+   divider registers change, and the loop follows in microseconds. 1 = nudged, 2 = calibrated again, 0 = not possible. */
+int rf_nudge(unsigned lo){
+  if(!lmx||lo<23500u||lo>6400000u) return 0;
+  uint32_t vco=lo*lo_div, div=1; if(lo<=3200000u){ div=2; while(lo*div<3200000u||(div<256u&&lo*div==3200000u)) div<<=1; }
+  if(div!=lo_div||vco<lo_cal||vco>lo_cal+12000u){ lmx_set(2,lo); return 2; }
+  uint32_t n=vco/24000u, num=(vco%24000u)*1000u;
+  if(n!=lo_n){ lmx_write(2,0x240000u|n); lo_n=n; }
+  if((num>>16)!=lo_hi){ lmx_write(2,0x2A0000u|(num>>16)); lo_hi=num>>16; }
+  lmx_write(2,0x2B0000u|(num&0xFFFFu));
+  return 1; }
 int rf_listen(unsigned lo){                           /* drone scan: first LO only; the source stays switched off */
   if(lo<23500u||lo>6400000u) return 0;
   tone_stop();

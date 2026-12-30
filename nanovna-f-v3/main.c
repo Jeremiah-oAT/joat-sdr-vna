@@ -66,7 +66,8 @@ static int map_touch(int*x,int*y){ int rx,ry; if(!cal_ok||!touch_raw(&rx,&ry)) r
   if(cal_swap){ int t=rx; rx=ry; ry=t; }
   *x=40+(rx-cx0)*720/cxd; *y=40+(ry-cy0)*400/cyd; return *x>=0&&*x<LCD_W&&*y>=0&&*y<LCD_H; }
 static unsigned last_khz; static int last_err;
-static int rf_off(unsigned khz){ last_khz=0; return rf_carrier(khz); }      /* UI calls this with 0 when a band screen closes */
+static unsigned rxm_lo;                                      /* first LO now set for SIGINT / fox hunt, 0 = unknown */
+static int rf_off(unsigned khz){ last_khz=0; rxm_lo=0; return rf_carrier(khz); }      /* UI calls this with 0 when a band screen closes */
 static int meas(unsigned khz,float*re,float*im){                             /* tune, let the synthesizers settle, take one reading */
   unsigned d=khz>last_khz?khz-last_khz:last_khz-khz; int first=!last_khz||khz<last_khz||d>50000u;   /* long wait only when jumping back to the start or a big step (was: any step over 2 MHz, which slowed every point on wide bands) */
   if(!rf_carrier(khz)) return 9;
@@ -79,6 +80,26 @@ static int scan_meas(unsigned khz,int side,int gain,float*db){   /* side 0: LO a
   unsigned d=lo>last?lo-last:last-lo; last=lo; delay_ms(d>20000u?10:3);
   last_khz=0;                                                 /* the VNA screens must re-tune from scratch afterwards */
   return rx_power(db); }
+static int rx_meas(unsigned khz,int side,int gain,int mode,float*db,float*noise){
+  static int g0=-1; unsigned lo=side?khz-44990u:khz+44990u;
+  if(gain!=g0||!rxm_lo){ rf_gain(gain); if(rxm_lo) delay_ms(2); g0=gain; }
+  if(lo!=rxm_lo){ unsigned d=lo>rxm_lo?lo-rxm_lo:rxm_lo-lo; int first=!rxm_lo; if(!rf_listen(lo)) return 9; rxm_lo=lo; last_khz=0; delay_ms(first||d>50000u?10:1); }
+  if(mode==1) return rx_narrow(db,noise);
+  *noise=0; return mode==0?rx_quick(db):rx_power(db); }
+/* A run of n scan points, st kHz apart. While one capture runs, the one before it is worked out. A nudged point waits
+   0.28 ms (120 samples) before its 0.47 ms look, a recalibrated one 1.05 ms. The first point uses the long settling. */
+static int rx_sweep(unsigned khz,unsigned st,int n,uint8_t*out){
+  float v,nz; int e=rx_meas(khz,0,3,0,&v,&nz), clip=e==3; if(e&&e!=3) return e;
+  int q=(int)(v*2.f+0.5f); out[0]=(uint8_t)(q<0?0:q);
+  int ps=0;                                                  /* samples to skip in the capture still to be worked out */
+  for(int i=1;i<=n;i++){ int s=0;
+    if(i<n){ unsigned lo=khz+(unsigned)i*st+44990u; int r=rf_nudge(lo);
+      if(!r){ for(;i<n;i++){ e=rx_meas(khz+(unsigned)i*st,0,3,0,&v,&nz); if(e&&e!=3) return e; clip|=e==3; q=(int)(v*2.f+0.5f); out[i]=(uint8_t)(q<0?0:q); } break; }   /* MAX2870 units: one at a time */
+      rxm_lo=lo; s=r==1?120:450; rx_grab(i&1,s+200); }
+    if(i>1){ clip|=rx_grab_peak((i-1)&1,ps,200,&v)==3; q=(int)(v*2.f+0.5f); out[i-1]=(uint8_t)(q<0?0:q); }
+    if(i<n&&rx_grab_wait()) return 1;
+    ps=s; }
+  return clip?3:0; }
 static int sig(unsigned khz,int tone){ last_khz=0; return rf_signal(khz,tone); }   /* signal generator screen */
 static int drv_mode=-1;
 static const char* rfdrv(int press){
@@ -93,7 +114,7 @@ static char* put_ram(char*e){ uint8_t v=usd_eopb0();
   e=put_s(e,v==0xFE?"224K":v==0xFF?"96K":"?"); e=put_s(e," (EOPB0 "); e=put_h4(e,v); e=put_s(e,")"); return e; }
 static void diag(void){
   char t[64]; char*e;
-  gfx_fill(0,0,LCD_W,LCD_H,BG); gfx_text(20,14,"JOAT SDR - V1.7 DIAGNOSTICS",3,ACC,BG);
+  gfx_fill(0,0,LCD_W,LCD_H,BG); gfx_text(20,14,"JOAT SDR - V1.8 DIAGNOSTICS",3,ACC,BG);
   e=put_s(t,"STRAP PC12   PULL-DOWN "); e=put_i(e,rf_strap_pd()); e=put_s(e,"   PULL-UP "); e=put_i(e,rf_strap_pu()); *e=0; gfx_text(20,70,t,3,TXT,BG);
   e=put_s(t,"DRIVER IN USE  "); e=put_s(e,rf_strap()?"LMX2572":"MAX2870"); e=put_s(e,drv_mode<0?"  (AUTO)":"  (FORCED)"); *e=0; gfx_text(20,110,t,3,TXT,BG);
   if(rf_strap()){ unsigned a=rf_lmx_readback(1,44), b=rf_lmx_readback(2,44), c=rf_lmx_readback(1,125);
@@ -212,7 +233,7 @@ static void usb_task(void){
     else if(cmd[0]=='X'){ gfx_mirror=0; mir_resync=0; }             /* stop */
     else if(cmd[0]=='t'){ int x=cmd[1]|cmd[2]<<8, y=cmd[3]|cmd[4]<<8; if(x<LCD_W&&y<LCD_H) ui_event(EV_TOUCH,x,y); }   /* tap */
     else if(cmd[0]=='b'){ if(cmd[1]>=1&&cmd[1]<=3) ui_event(cmd[1]==1?EV_LEFT:cmd[1]==2?EV_OK:EV_RIGHT,0,0); }        /* button */
-    else if(cmd[0]=='V'&&!gfx_mirror){ static const char v[]="JOAT SDR NANOVNA-F V3 V1.7\r\n"; usb_write((const uint8_t*)v,(int)sizeof v-1); }
+    else if(cmd[0]=='V'&&!gfx_mirror){ static const char v[]="JOAT SDR NANOVNA-F V3 V1.8\r\n"; usb_write((const uint8_t*)v,(int)sizeof v-1); }
     else if(cmd[0]=='I'&&!gfx_mirror){ char t[160],*p=t; p=put_s(p,"LCD PRE");                 /* panel ID, as in pumatrax's build */
       for(int i=0;i<3;i++){ *p++=' '; p=put_h4(p,panel_id[i]); }
       p=put_s(p," POST"); for(int i=0;i<3;i++){ *p++=' '; p=put_h4(p,panel_after[i]); }
@@ -220,7 +241,7 @@ static void usb_task(void){
       *p++='\r'; *p++='\n'; usb_write((const uint8_t*)t,(int)(p-t)); } } }
 int main(void){
   board_init(); touch_init(); lcd_start(); rf_init(-1); rx_init(); usb_init();
-  tcal_load(); ui_store_write=store_write; ui_store_ptr=store_ptr; ui_bl_hook=board_backlight; ui_batt_hook=board_batt_mv; ui_touch_cal_hook=calibrate; ui_rf_hook=rf_off; ui_meas_hook=meas; ui_diag_hook=diag; ui_scan_hook=scan_meas; ui_sig_hook=sig; ui_ms_hook=board_ms; ui_start();
+  tcal_load(); ui_store_write=store_write; ui_store_ptr=store_ptr; ui_bl_hook=board_backlight; ui_batt_hook=board_batt_mv; ui_touch_cal_hook=calibrate; ui_rf_hook=rf_off; ui_meas_hook=meas; ui_diag_hook=diag; ui_scan_hook=scan_meas; ui_sig_hook=sig; ui_rx_hook=rx_meas; ui_rx_sweep_hook=rx_sweep; ui_ms_hook=board_ms; ui_start();
   uint32_t stable=buttons(), cand=stable, cnt=0, held=0; int pen=0, pcnt=0, in_band=0;
   for(;;){
     usb_task();

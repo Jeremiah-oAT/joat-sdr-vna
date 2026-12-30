@@ -1,7 +1,7 @@
 # JoAT SDR Antenna Analyzer firmware for the NanoVNA-F V3
 
-Version 1.7. A replacement firmware that turns the NanoVNA-F V3 into a simple antenna analyzer:
-pick a band, calibrate once, read SWR and impedance. Version 1.7 adds a signal generator for checking receivers.
+Version 1.8. A replacement firmware that turns the NanoVNA-F V3 into a simple antenna analyzer:
+pick a band, calibrate once, read SWR and impedance. Version 1.8 adds SIGINT, a fast scan for nearby signals, with a fox hunt meter.
 It supports every screen variant the stock firmware
 knows, plus the newer one added in stock 0.6.3, with a power-on button chooser for units whose screen comes up split,
 white or blank (see "Screen variants" below).
@@ -17,7 +17,9 @@ an Android phone through the JoAT SDR app, with taps and the three buttons worki
 usual screen, and a Rev D3 unit whose screen came up split (screen ID 00 80 00) showed a correct picture on the
 TYPE2 set and kept that choice across a firmware update.
 In 1.7, the signal generator was heard on a PortaPack H4M with HackRF Pro: carrier on 445 MHz, and the FM tone on
-146 MHz, measured at 1000 Hz.
+146 MHz, measured at 1000 Hz. In 1.8, SIGINT listed test signals on 145.000 and 915.000 MHz at the right frequency and
+a 433.92 MHz remote as 434.000 (200 kHz steps), with a full 25-6000 MHz pass in 10 seconds. Calibrated bands still read normally
+afterwards.
 **Not tested:** units with MAX2870 synthesizers (the code is there but has never run on one). ADS-B, 23 cm and
 GPS L1 have not been opened on hardware; they sit between bands that work.
 **Limits:** above about 3 GHz, and on the LF RFID band (100-150 kHz, below the analyzer's rated 1 MHz), use the
@@ -27,7 +29,8 @@ This is not made or supported by the NanoVNA-F manufacturer. Use at your own ris
 ## What it does
 
 - Two pages of band pads: the popular bands on page 1 (2 m, 70 cm, VHF, UHF, 20 m, Meshtastic, GMRS/FRS, 315 and 433 MHz,
-  RFID / NFC, Wi-Fi, GPS, ADS-B, airband, marine, CB) and the other HF bands plus 23 cm on page 2, plus a custom frequency range
+  RFID / NFC, Wi-Fi, GPS, ADS-B, airband) with SIGINT, drone scan and signal generator; the other HF bands, CB, marine,
+  23 cm and the cable test on page 2; plus a custom frequency range
 - US and EU band edges (Menu > Region). The Meshtastic pad offers MESH US (902-928 MHz) and MESH EU (863-870 MHz)
   side by side whatever the region, each with its own calibration
 - SWR chart or Smith chart per band, with selectable scale
@@ -38,7 +41,7 @@ This is not made or supported by the NanoVNA-F manufacturer. Use at your own ris
 - Waterfall (1.3): VIEW steps through SWR, Smith, SPLIT (SWR chart over a waterfall) and full-screen WATERFALL.
   Each sweep adds a row, 64 sweeps are kept, colour follows SCALE. Tap the waterfall to put the marker on that
   frequency and sweep: the readout shows the SWR then and how many sweeps ago
-- Drone scan (1.3, home page 2): receive only, nothing is transmitted. An antenna on port 2 feeds the receiver,
+- Drone scan (1.3, home page 1): receive only, nothing is transmitted. An antenna on port 2 feeds the receiver,
   which steps across 5.8 GHz FPV, 2.4 GHz, 1.2 GHz FPV or 900 MHz and shows the level above the noise floor, with
   analog FPV channel names, peak hold, an alert threshold and its own waterfall (VIEW: split / waterfall / bars).
   It shows RF energy only; it cannot identify a drone or decode Remote ID
@@ -49,9 +52,12 @@ This is not made or supported by the NanoVNA-F manufacturer. Use at your own ris
   and one shorted sweep, and LOSS on 20 m, 10 m, 6 m, 2 m, 70 cm or 23 cm compared with the datasheet figure for
   the cable type and length, with a one-line verdict. Types: RG-58, RG-8X, RG-213 / RG-8, LMR-400, LMR-240,
   LMR-195, LMR-600, Belden 9913, RG-174, RG-316, RG-6 (75 ohm), RG-178, RG-405 and RG-402
-- Signal generator (1.7, home page 2): a steady carrier on port 1 at any frequency up to 6300 MHz, or FM with a 1 kHz
+- Signal generator (1.7, home page 1): a steady carrier on port 1 at any frequency up to 6300 MHz, or FM with a 1 kHz
   tone and 2.5 kHz deviation (from 23.5 MHz up, LMX2572 units only), for checking receivers. It starts off, and
   leaving the screen switches it off
+- SIGINT (1.8, home page 1, receive only, antenna on port 2): scans 25-6000 MHz or one of five smaller ranges and
+  lists the six strongest signals above the noise. IGNORE ROOM learns what is already there and then shows only what is
+  new or stronger. Tap a signal for FOX HUNT: a level meter for one frequency, with automatic gain and a chart
 - USB screen view (1.5): the analyzer appears as a USB serial port and sends its screen as drawing commands.
   `viewer/joatview.py` shows it on a Mac, Linux or a Raspberry Pi / HackberryPi (window, or a browser page), and
   the JoAT SDR app's Screen tab shows it on Android over USB-C OTG and on a computer. Click or tap the picture to
@@ -137,7 +143,7 @@ delay, so the velocity factor reads a few hundredths low. Cheap "RG-316" jumpers
 
 ### Signal generator
 
-1. Home page 2 > **SIGNAL GEN**. Pick **2 M**, **70 CM** or type a **FREQUENCY**.
+1. Home page 1 > **SIGNAL GEN**. Pick **2 M**, **70 CM** or type a **FREQUENCY**.
 2. **MODE** chooses a plain carrier or an FM tone. For the tone, set the receiver to narrow FM.
 3. **TURN ON**. The signal comes out of port 1 until you press TURN OFF or leave the screen.
 
@@ -145,6 +151,19 @@ The output is up to about -10 dBm. In a cable to a receiver, fit at least 30 dB 
 sensitive receiver) and switch off any antenna power (bias tee) on the receiver. With an antenna on port 1 the analyzer
 is a small transmitter: use only frequencies you are allowed to transmit on. The output is not filtered, so harmonics
 are present. For some frequencies the FM tone sits up to 2.5 kHz off the number shown.
+
+### SIGINT and fox hunt
+
+1. Put an antenna on **port 2** and open **SIGINT** on home page 1. Nothing is transmitted.
+2. **RANGE** picks ALL (25-6000 MHz, about 10 seconds a pass) or a smaller, quicker range.
+3. **IGNORE ROOM** learns what is already on the air (keep your target off), then shows only what is new or stronger.
+4. Tap a signal for **FOX HUNT**. Walk with it: STRONGER or WEAKER shows whether you are getting closer. To find the
+   direction, hold it at your chest and turn slowly. Where the signal is weakest, the transmitter is behind you.
+
+It shows signal strength only. It does not decode or identify anything, and the label beside a signal is just the usual
+use of that band. The strongest signal is not always the closest. Listed frequencies are rounded to the scan step; FINE
+TUNE in FOX HUNT centres on the signal. Short bursts can be missed, and so can narrow signals above 1 GHz in ALL.
+Do not connect a transmitter to port 2.
 
 ### Screen view over USB
 

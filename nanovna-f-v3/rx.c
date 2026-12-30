@@ -137,3 +137,26 @@ int rx_power(float*db){
   if(!t) return 1;
   int clip; *db=rx_blk_peak(cap+PSKIP,PN-PSKIP,&clip);
   return clip?3:0; }
+/* ---------- SIGINT and fox hunt: same port 2 path, switches left in place between readings ---------- */
+static int rx_thru(int n){                    /* capture n samples from port 2. 0 ok */
+  uint32_t c=R32(GPIOC+0x0C), a=R32(GPIOA+0x0C);
+  if((c&0x38u)!=0x30u||(a&0x22u)!=0x22u){ CLR(GPIOC,1u<<3); SET(GPIOC,(1u<<4)|(1u<<5)); SET(GPIOA,(1u<<1)|(1u<<5)); delay_ms(2); }
+  R32(DMA1+0x08)=0; R32(DMA1+0x04)=0xFu; R32(DMA1+0x0C)=(uint32_t)n; R32(DMA1+0x08)=0x0580u|1u;
+  uint32_t t=6000000; while(R32(DMA1+0x0C)&&--t){}
+  R32(DMA1+0x08)=0; return t?0:1; }
+int rx_quick(float*db){ int clip; if(rx_thru(500)) return 1; *db=rx_blk_peak(cap+100,400,&clip); return clip?3:0; }
+#define HALF 2000
+void rx_grab(int k,int n){ R32(DMA1+0x08)=0; R32(DMA1+0x04)=0xFu; R32(DMA1+0x14)=(uint32_t)(cap+k*HALF); R32(DMA1+0x0C)=(uint32_t)n; R32(DMA1+0x08)=0x0580u|1u; }
+int rx_grab_wait(void){ uint32_t t=6000000; while(R32(DMA1+0x0C)&&--t){} R32(DMA1+0x08)=0; R32(DMA1+0x14)=(uint32_t)cap; return t?0:1; }   /* the other readings expect the buffer start */
+int rx_grab_peak(int k,int skip,int n,float*db){ int clip; *db=rx_blk_peak(cap+k*HALF+skip,n,&clip); return clip?3:0; }
+/* 20-sample blocks are 21.4 kHz wide and hold whole cycles of bins 7 (150 kHz), 5 and 9. Scaled so that a carrier reads
+   the same as in rx_power. Noise = the quieter of the two side bins. */
+void rx_narrow_calc(const uint16_t*x,int n,float*db,float*noise,int*clip){
+  static const uint8_t kb[3]={7,5,9}; float p[3]={0.f,0.f,0.f}; int nb=n/20; *clip=0;
+  for(int i=0;i<nb*20;i++) if(x[i]<12u||x[i]>4083u) *clip=1;
+  for(int k=0;k<3;k++) for(int b=0;b<nb;b++){ float sr=0.f,si=0.f; int ic=0; const uint16_t*q=x+b*20;
+    for(int i=0;i<20;i++){ float v=(float)q[i]; sr+=v*c20[ic]; si+=v*c20[ic>=5?ic-5:ic+15]; ic+=kb[k]; if(ic>=20) ic-=20; }
+    p[k]+=sr*sr+si*si; }
+  float s=1.f/(200.f*(float)nb), m=p[1]<p[2]?p[1]:p[2]; float a=p[0]*s, b=m*s; if(a<1e-3f) a=1e-3f; if(b<1e-3f) b=1e-3f;
+  *db=3.0103f*log2_fast(a); *noise=3.0103f*log2_fast(b); }
+int rx_narrow(float*db,float*noise){ int clip; if(rx_thru(PN)) return 1; rx_narrow_calc(cap+PSKIP,PN-PSKIP,db,noise,&clip); return clip?3:0; }

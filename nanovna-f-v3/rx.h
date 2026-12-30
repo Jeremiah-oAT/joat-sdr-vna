@@ -7,5 +7,10 @@ int  rx_ratio(float*re,float*im);   /* one raw reflection reading (10 ms). 0 ok,
 int  rx_ack(void);                  /* bit0 clock generator A answered, bit1 clock generator B */
 void rx_lowsrc(unsigned khz);
 int  rx_power(float*db);
+int  rx_quick(float*db);                       /* port 2: 1.2 ms look, peak of four 100-sample blocks */
+void rx_grab(int k,int n);                    /* scan: start n samples (max 1000) into half k of the buffer, do not wait */
+int  rx_grab_wait(void);                      /* 0 ok, 1 timeout */
+int  rx_grab_peak(int k,int skip,int n,float*db);   /* 0 ok, 3 clipped */
+int  rx_narrow(float*db,float*noise);          /* port 2: 9.3 ms mean power in 21 kHz at the tuned frequency, and beside it */
 int  rx_ratio_n(float*re,float*im,int fast);   /* fast: half-length blocks, 6.5 ms instead of 10 ms, about 3 dB more noise */
 float rx_blk_peak(const uint16_t*x,int n,int*clip);   /* peak 100-sample block power, dB */            /* port 2, receive only: IF power in dB (ADC units). 0 ok, 1 timeout, 3 clipped */        /* low-band signal source on clock generator B (0 = off) */

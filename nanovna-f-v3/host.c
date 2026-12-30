@@ -45,8 +45,8 @@ static int fake_scan(unsigned khz,int side,int gain,float*db){ (void)gain; doubl
   *db=(float)(10*log10(p)); return 0; }
 static int scan_main(void){
   ui_meas_hook=fake; ui_scan_hook=fake_scan; ui_batt_hook=fbatt; ui_store_write=swrite; ui_store_ptr=sptr;
-  gfx_lcd_init(); ui_start(); ui_event(EV_TOUCH,740,440); snap("scan_page2");
-  ui_event(EV_TOUCH,PAD(1,2)); snap("scan_start");
+  gfx_lcd_init(); ui_start(); snap("scan_home");
+  ui_event(EV_TOUCH,PAD(1,3)); snap("scan_start");
   for(int i=0;i<156;i++) ui_sweep_step(); snap("scan_rej_on");
   for(int i=0;i<156;i++) ui_sweep_step(); snap("scan_rej_on_2");
   ui_event(EV_TOUCH,SIDE(2)); for(int i=0;i<2*156;i++) ui_sweep_step(); snap("scan_rej_off");
@@ -58,7 +58,7 @@ static int hsig(unsigned k,int t){ rf_calls++; if(t&&k<23500) return 0; rfk=k; r
 #define CHK(c) do{ if(!(c)){ bad++; printf("FAILED line %d: %s (rf %u tone %d)\n",__LINE__,#c,rfk,rft); } }while(0)
 static int sig_main(void){ int bad=0;
   ui_meas_hook=fake; ui_scan_hook=fake_scan; ui_sig_hook=hsig; ui_rf_hook=hrf; ui_batt_hook=fbatt; ui_store_write=swrite; ui_store_ptr=sptr;
-  gfx_lcd_init(); ui_start(); ui_event(EV_TOUCH,740,440); snap("sig_page2"); ui_event(EV_TOUCH,PAD(3,2)); snap("sig_off"); CHK(rfk==0);
+  gfx_lcd_init(); ui_start(); snap("sig_page1"); ui_event(EV_TOUCH,PAD(2,3)); snap("sig_off"); CHK(rfk==0);
   ui_event(EV_TOUCH,SIDE(0)); snap("sig_on"); CHK(rfk==146000&&!rft); CHK(!ui_band_active());
   ui_event(EV_TOUCH,SIDE(3)); CHK(rfk==445000); ui_event(EV_TOUCH,SIDE(4)); snap("sig_tone"); CHK(rfk==445000&&rft);
   ui_redraw(); CHK(rfk==445000&&rft);
@@ -70,6 +70,45 @@ static int sig_main(void){ int bad=0;
   ui_event(EV_TOUCH,SIDE(0)); CHK(rfk==14000); ui_event(EV_TOUCH,SIDE(5)); snap("sig_back"); CHK(rfk==0);
   ui_event(EV_TOUCH,100,440); snap("sig_custom_after");
   printf("signal bad=%d oob=%ld\n",bad,oob); return bad||oob; }
+/* fake world for SIGINT: RF environment with a few hundred kHz of receiver width, images, and an internal spur */
+typedef struct { double mhz, bw, db; int spur; } fsig_t;                       /* spur: does not move with the LO side */
+static fsig_t fs_[]={{146.52,0.012,34,0},{462.5625,0.012,26,0},{98.1,0.2,24,0},{915.0,0.25,30,0},{2437,18,20,0},{162.55,0.012,16,0},{312.0,0.001,20,0},{0,0,0,0},{0,0,0,0}};
+static double fgain[4]={-27,-17,-8,0}; static int rx_calls; static uint32_t fms; static uint32_t hms(void){ return fms; }
+static int frx(unsigned khz,int side,int gain,int mode,float*db,float*noise){ double f=khz/1000.0; rx_calls++; fms+=mode?10:2;
+  if(khz+(side?0:44990)>6400000u||(side&&khz<68490u)) return 9;
+  double nf=mode==1?-10:0, p=pow(10,2.4+nf/10+(fgain[gain]*0.3)/10)*(1+((rand()%100)-50)/250.0); double nn=p;
+  for(int im=0;im<2;im++) for(fsig_t*q=fs_;q->mhz;q++){ double c=q->mhz+(im?(side?89.98:-89.98):0), d=fabs(f-c), w=mode==1?0.0107:0.2, h=q->bw/2;
+    if(d<w+h){ double l=24+q->db+fgain[gain]; if(mode==1&&q->bw>0.0214) l-=10*log10(q->bw/0.0214); if(d>h+w*0.7) l-=20*(d-h-w*0.7)/(w*0.3); p+=pow(10,l/10); } }
+  *noise=(float)(10*log10(nn+(p-nn)*0.01)); int clip=p>pow(10,6.2); if(clip) p=pow(10,6.2); *db=(float)(10*log10(p)); return clip?3:0; }
+static int fsw(unsigned k,unsigned st,int n,uint8_t*o){ int c=0; for(int i=0;i<n;i++){ float v,z; int e=frx(k+i*st,0,3,0,&v,&z); fms-=1+(i&1)-(i%7==0); if(e==3) c=3; else if(e) return e; o[i]=(uint8_t)(v*2+0.5f); } return c; }
+#define ROW(k) 100,244+(k)*34+15
+extern void ui_sg_dbg(int k,uint32_t*f,int*ex,int*n); extern void ui_fx_dbg(uint32_t*f,int*wide,float*lv,int*sig,int*g,float*off);
+static int has(double mhz,double tol){ uint32_t f; int ex,n; ui_sg_dbg(0,&f,&ex,&n); for(int k=0;k<n;k++){ ui_sg_dbg(k,&f,&ex,&n); if(fabs(f/1000.0-mhz)<=tol) return ex; } return 0; }
+static void lst(const char*w){ uint32_t f; int ex,n; ui_sg_dbg(0,&f,&ex,&n); printf("%s:",w); for(int k=0;k<n;k++){ ui_sg_dbg(k,&f,&ex,&n); printf(" %.3f/+%d",f/1000.0,ex/2); } puts(""); }
+static void spass(int pts,int passes){ for(int i=0;i<passes*pts;i++) ui_sweep_step(); }
+static int sint_main(void){ int bad=0; uint32_t ff; int w,sg,g; float lv,of[4];
+  #define CK(c) do{ if(!(c)){ bad++; printf("FAILED line %d: %s\n",__LINE__,#c); } }while(0)
+  ui_meas_hook=fake; ui_scan_hook=fake_scan; ui_rx_hook=frx; ui_rx_sweep_hook=fsw; ui_rf_hook=hrf; ui_ms_hook=hms; ui_batt_hook=fbatt; ui_store_write=swrite; ui_store_ptr=sptr;
+  gfx_lcd_init(); ui_start(); snap("sint_page1"); ui_event(EV_TOUCH,740,440); snap("sint_page2"); ui_event(EV_TOUCH,740,440); ui_event(EV_TOUCH,PAD(0,3)); snap("sint_start"); CK(ui_band_active());
+  spass(9876/24/3,1); snap("sint_partial"); spass(9876/24+45,1); snap("sint_all"); lst("ALL");
+  CK(has(146.52,0.2)); CK(has(462.56,0.2)); CK(has(98.1,0.3)); CK(has(915,0.4)); CK(has(2437,10)); CK(!has(146.52-89.98,0.5)); CK(!has(462.56-89.98,0.5)); CK(!has(2437-89.98,12));
+  /* ignore the room, then a new handheld keys up */
+  ui_event(EV_TOUCH,SIDE(1)); spass(9876/24+45,2); snap("sint_learn"); spass(9876/24+45,2); lst("room ignored"); { uint32_t f; int ex,n; ui_sg_dbg(0,&f,&ex,&n); CK(n==0); }
+  fs_[7]=(fsig_t){446.0,0.012,33,0}; spass(9876/24+45,2); snap("sint_new"); lst("new signal"); CK(has(446,0.2)); { uint32_t f; int ex,n; ui_sg_dbg(0,&f,&ex,&n); CK(n==1); }
+  /* tap it: fox hunt */
+  ui_event(EV_TOUCH,ROW(0)); ui_fx_dbg(&ff,&w,&lv,&sg,&g,of); printf("fox %.3f wide %d\n",ff/1000.0,w); CK(!w&&fabs(ff/1000.0-446)<0.02); snap("fox_start");
+  for(int k=0;k<60;k++){ fs_[7].db=10+k*0.9; for(int i=0;i<60;i++) ui_sweep_step(); } ui_fx_dbg(&ff,&w,&lv,&sg,&g,of); printf("close: +%.0f gain %d offsets %.1f %.1f %.1f\n",lv,g,of[0],of[1],of[2]); snap("fox_close"); CK(sg&&fabs(lv-(10+59*0.9+10))<4);
+  CK(fabs(of[2]-8)<2.5&&fabs(of[1]-17)<3);
+  fs_[7].db=20; for(int i=0;i<900;i++) ui_sweep_step(); ui_fx_dbg(&ff,&w,&lv,&sg,&g,of); printf("away: +%.0f gain %d\n",lv,g); CK(g>=2&&fabs(lv-30)<4); snap("fox_away");
+  fs_[7].db=-90; for(int i=0;i<300;i++) ui_sweep_step(); ui_fx_dbg(&ff,&w,&lv,&sg,&g,of); CK(!sg); snap("fox_lost");
+  ui_event(EV_TOUCH,SIDE(1)); ui_fx_dbg(&ff,&w,&lv,&sg,&g,of); CK(w); snap("fox_wide"); fs_[7]=(fsig_t){445.95,12,40,0}; for(int i=0;i<200;i++) ui_sweep_step(); ui_fx_dbg(&ff,&w,&lv,&sg,&g,of); CK(sg);
+  for(int k=0;k<5;k++) ui_event(EV_TOUCH,SIDE(3)); ui_event(EV_TOUCH,SIDE(2)); ui_event(EV_TOUCH,SIDE(4)); ui_redraw();
+  ui_event(EV_TOUCH,SIDE(0)); snap("fox_key"); ui_event(EV_TOUCH,330+10,70); ui_event(EV_TOUCH,330+10,172); ui_event(EV_TOUCH,330+2*116+10,380); ui_fx_dbg(&ff,&w,&lv,&sg,&g,of); CK(ff==14000); for(int i=0;i<30;i++) ui_sweep_step();
+  ui_event(EV_TOUCH,SIDE(5)); snap("sint_back"); fs_[7].mhz=0;
+  for(int q=1;q<6;q++){ ui_event(EV_TOUCH,SIDE(0)); spass(160,2); char nm[20]; sprintf(nm,"sint_r%d",q); snap(nm); lst(nm); }
+  ui_event(EV_TOUCH,SIDE(2)); ui_event(EV_TOUCH,SIDE(3)); ui_event(EV_TOUCH,SIDE(3)); spass(600,1);
+  srand(5); for(int i=0;i<60000;i++){ int e=rand()%40; if(e==0) ui_event(EV_TOUCH,rand()%800,rand()%480); else if(e==1) ui_event(rand()%3==0?EV_LEFT:rand()%2?EV_OK:EV_RIGHT,0,0); else ui_sweep_step(); }
+  printf("sigint bad=%d oob=%ld\n",bad,oob); return bad||oob; }
 static int shots_main(void){               /* screens for the documentation: US region, live fake instrument */
   ui_meas_hook=fake; ui_batt_hook=fbatt; ui_store_write=swrite; ui_store_ptr=sptr;
   gfx_lcd_init(); ui_start();
@@ -96,7 +135,7 @@ static int wf_main(void){
   ui_event(EV_TOUCH,450,150); snap("wf_full_tap");
   rep(EV_LEFT,2); snap("wf_full_step");
   ui_event(EV_TOUCH,SIDE(0)); sweep(); snap("wf_back_swr");
-  ui_event(EV_TOUCH,SIDE(5)); ui_event(EV_TOUCH,740,440); ui_event(EV_TOUCH,PAD(1,2));
+  ui_event(EV_TOUCH,SIDE(5)); ui_event(EV_TOUCH,PAD(1,3));
   for(int k=0;k<20;k++) for(int i=0;i<156;i++) ui_sweep_step(); snap("wf_scan");
   ui_event(EV_TOUCH,SIDE(2)); snap("wf_scan_full"); for(int i=0;i<156;i++) ui_sweep_step(); snap("wf_scan_full2"); ui_event(EV_TOUCH,SIDE(2)); for(int i=0;i<156;i++) ui_sweep_step(); snap("wf_scan_bars"); ui_event(EV_TOUCH,SIDE(2)); snap("wf_scan_split");
   printf("wf oob=%ld\n",oob); return oob!=0; }
@@ -109,7 +148,7 @@ static void cal3(void){ ui_event(EV_TOUCH,SIDE(3)); int d=dut; dut=0; ui_event(E
 static int cab_main(void){
   ui_meas_hook=fake; ui_batt_hook=fbatt; ui_store_write=swrite; ui_store_ptr=sptr;
   gfx_lcd_init(); ui_start(); ui_event(EV_TOUCH,740,440); snap("cab_page2");
-  ui_event(EV_TOUCH,PAD(2,2)); snap("cab_uncal");
+  ui_event(EV_TOUCH,PAD(3,2)); snap("cab_uncal");
   cal3(); snap("cab_cal_done");
   dut=4; sweep(); snap("cab_open"); cabrep("RG-58 100 ft open");
   dut=5; sweep(); snap("cab_short_z0"); cabrep("RG-58 100 ft shorted");
@@ -131,13 +170,13 @@ static int cab_main(void){
   dut=5; sweep(); cabrep("6 ft RG-316 shorted, conjugate");
   cl_len=0.0001; dut=4; sweep(); snap("cab_zero"); cabrep("zero length (cal at cable end)"); cl_conj=0; cl_len=30.48;
   ui_event(EV_TOUCH,SIDE(5)); snap("cab_back");
-  ui_event(EV_TOUCH,PAD(2,2)); snap("cab_again");
+  ui_event(EV_TOUCH,PAD(3,2)); snap("cab_again");
   printf("oob=%ld\n",oob); return 0; }
 static FILE*mirf; static void mir_file(const uint8_t*b,int n){ fwrite(b,1,(size_t)n,mirf); }
 static void last_ppm(void){ if(mirf){ fclose(mirf); mirf=0; FILE*f=fopen("final.ppm","wb"); fprintf(f,"P6\n800 480\n255\n");
   for(int y=0;y<480;y++)for(int x=0;x<800;x++){uint16_t c=fb[y][x]; fputc((c>>11)<<3,f);fputc(((c>>5)&63)<<2,f);fputc((c&31)<<3,f);} fclose(f); } }
 int main(int argc,char**argv){
-  if(getenv("JV_MIRROR")){ mirf=fopen(getenv("JV_MIRROR"),"wb"); gfx_mirror=mir_file; gfx_mirror_header(); atexit(last_ppm); } if(argc>1&&argv[1][0]=='c') return cab_main(); if(argc>1&&argv[1][0]=='w') return wf_main(); if(argc>1&&argv[1][0]=='g') return sig_main(); if(argc>1&&argv[1][0]=='s') return scan_main(); if(argc>1) return shots_main();
+  if(getenv("JV_MIRROR")){ mirf=fopen(getenv("JV_MIRROR"),"wb"); gfx_mirror=mir_file; gfx_mirror_header(); atexit(last_ppm); } if(argc>1&&argv[1][0]=='c') return cab_main(); if(argc>1&&argv[1][0]=='w') return wf_main(); if(argc>1&&argv[1][0]=='i') return sint_main(); if(argc>1&&argv[1][0]=='g') return sig_main(); if(argc>1&&argv[1][0]=='s') return scan_main(); if(argc>1) return shots_main();
   gfx_lcd_init(); ui_start(); snap("grid");
   rep(EV_RIGHT,5); ui_event(EV_OK,0,0); snap("band_swr");           /* 20M via buttons */
   ui_event(EV_TOUCH,700,156); snap("band_swr_scale");               /* SCALE */
