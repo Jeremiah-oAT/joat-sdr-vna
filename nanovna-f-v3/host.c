@@ -53,6 +53,23 @@ static int scan_main(void){
   ui_event(EV_TOUCH,SIDE(2)); ui_event(EV_TOUCH,SIDE(0)); ui_event(EV_TOUCH,SIDE(0)); for(int i=0;i<2*156;i++) ui_sweep_step(); snap("scan_12g");
   ui_event(EV_TOUCH,SIDE(5)); snap("scan_back");
   printf("scan oob=%ld\n",oob); return oob!=0; }
+static unsigned rfk; static int rft, rf_calls; static int hrf(unsigned k){ rfk=k; rft=0; return k!=0; }
+static int hsig(unsigned k,int t){ rf_calls++; if(t&&k<23500) return 0; rfk=k; rft=t; return 1; }
+#define CHK(c) do{ if(!(c)){ bad++; printf("FAILED line %d: %s (rf %u tone %d)\n",__LINE__,#c,rfk,rft); } }while(0)
+static int sig_main(void){ int bad=0;
+  ui_meas_hook=fake; ui_scan_hook=fake_scan; ui_sig_hook=hsig; ui_rf_hook=hrf; ui_batt_hook=fbatt; ui_store_write=swrite; ui_store_ptr=sptr;
+  gfx_lcd_init(); ui_start(); ui_event(EV_TOUCH,740,440); snap("sig_page2"); ui_event(EV_TOUCH,PAD(3,2)); snap("sig_off"); CHK(rfk==0);
+  ui_event(EV_TOUCH,SIDE(0)); snap("sig_on"); CHK(rfk==146000&&!rft); CHK(!ui_band_active());
+  ui_event(EV_TOUCH,SIDE(3)); CHK(rfk==445000); ui_event(EV_TOUCH,SIDE(4)); snap("sig_tone"); CHK(rfk==445000&&rft);
+  ui_redraw(); CHK(rfk==445000&&rft);
+  ui_event(EV_TOUCH,SIDE(0)); CHK(rfk==0); ui_event(EV_TOUCH,SIDE(2)); CHK(rfk==0); ui_event(EV_TOUCH,SIDE(0)); CHK(rfk==146000&&rft);
+  ui_event(EV_TOUCH,SIDE(1)); CHK(rfk==0); snap("sig_keypad");
+  ui_event(EV_TOUCH,330+10,70); ui_event(EV_TOUCH,330+10,172); ui_event(EV_TOUCH,330+2*116+10,380); snap("sig_14"); CHK(rfk==0);   /* 14 GO */
+  ui_event(EV_TOUCH,SIDE(0)); CHK(rfk==0); snap("sig_tone_na"); ui_event(EV_TOUCH,SIDE(4)); ui_event(EV_TOUCH,SIDE(0)); CHK(rfk==14000);
+  ui_event(EV_TOUCH,SIDE(1)); ui_event(EV_TOUCH,330+2*116+10,380); snap("sig_empty"); ui_event(EV_TOUCH,330+3*116+10,380); snap("sig_keyback"); CHK(rfk==0);
+  ui_event(EV_TOUCH,SIDE(0)); CHK(rfk==14000); ui_event(EV_TOUCH,SIDE(5)); snap("sig_back"); CHK(rfk==0);
+  ui_event(EV_TOUCH,100,440); snap("sig_custom_after");
+  printf("signal bad=%d oob=%ld\n",bad,oob); return bad||oob; }
 static int shots_main(void){               /* screens for the documentation: US region, live fake instrument */
   ui_meas_hook=fake; ui_batt_hook=fbatt; ui_store_write=swrite; ui_store_ptr=sptr;
   gfx_lcd_init(); ui_start();
@@ -120,7 +137,7 @@ static FILE*mirf; static void mir_file(const uint8_t*b,int n){ fwrite(b,1,(size_
 static void last_ppm(void){ if(mirf){ fclose(mirf); mirf=0; FILE*f=fopen("final.ppm","wb"); fprintf(f,"P6\n800 480\n255\n");
   for(int y=0;y<480;y++)for(int x=0;x<800;x++){uint16_t c=fb[y][x]; fputc((c>>11)<<3,f);fputc(((c>>5)&63)<<2,f);fputc((c&31)<<3,f);} fclose(f); } }
 int main(int argc,char**argv){
-  if(getenv("JV_MIRROR")){ mirf=fopen(getenv("JV_MIRROR"),"wb"); gfx_mirror=mir_file; gfx_mirror_header(); atexit(last_ppm); } if(argc>1&&argv[1][0]=='c') return cab_main(); if(argc>1&&argv[1][0]=='w') return wf_main(); if(argc>1&&argv[1][0]=='s') return scan_main(); if(argc>1) return shots_main();
+  if(getenv("JV_MIRROR")){ mirf=fopen(getenv("JV_MIRROR"),"wb"); gfx_mirror=mir_file; gfx_mirror_header(); atexit(last_ppm); } if(argc>1&&argv[1][0]=='c') return cab_main(); if(argc>1&&argv[1][0]=='w') return wf_main(); if(argc>1&&argv[1][0]=='g') return sig_main(); if(argc>1&&argv[1][0]=='s') return scan_main(); if(argc>1) return shots_main();
   gfx_lcd_init(); ui_start(); snap("grid");
   rep(EV_RIGHT,5); ui_event(EV_OK,0,0); snap("band_swr");           /* 20M via buttons */
   ui_event(EV_TOUCH,700,156); snap("band_swr_scale");               /* SCALE */

@@ -5,10 +5,10 @@ read SWR and impedance. Downloads and documentation: **[j0at.com/firmware](https
 
 | Folder | Unit | Latest | Notes |
 |---|---|---|---|
-| [`nanovna-f-v3/`](nanovna-f-v3/) | NanoVNA-F V3 (Sysjoint) | 1.6 | Written from scratch. Band presets, cable tester, waterfall and drone scan, live screen view over USB, every stock screen variant |
+| [`nanovna-f-v3/`](nanovna-f-v3/) | NanoVNA-F V3 (Sysjoint) | 1.7 | Written from scratch. Band presets, cable tester, waterfall and drone scan, signal generator, live screen view over USB, every stock screen variant |
 | [`nanovna-h/`](nanovna-h/) | NanoVNA-H v3.6 / v3.7 | 1.0 | Built on DiSlord's NanoVNA-D; JoAT user interface on top |
 
-Releases are tagged per unit: `nanovna-f-v3-v1.6`, `nanovna-h-v1.0` and so on. Each folder's README says how to build it.
+Releases are tagged per unit: `nanovna-f-v3-v1.7`, `nanovna-h-v1.0` and so on. Each folder's README says how to build it.
 
 ## Credits
 

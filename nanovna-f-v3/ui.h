@@ -19,6 +19,7 @@ int ui_sweep_step(void);
 int ui_fast(void);
 extern uint32_t (*ui_ms_hook)(void);
 extern int (*ui_scan_hook)(unsigned khz,int side,int gain,float*db);
+extern int (*ui_sig_hook)(unsigned khz,int tone);   /* steady signal on port 1; returns 1 if on */
 extern int (*ui_store_write)(int slot,const void*buf,unsigned len);
 extern const void*(*ui_store_ptr)(int slot);
 extern void (*ui_bl_hook)(int level);

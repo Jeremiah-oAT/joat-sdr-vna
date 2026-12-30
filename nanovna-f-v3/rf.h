@@ -10,4 +10,5 @@ int  rf_strap_pu(void);            /* PC12 read with pull-up */
 unsigned rf_pins(void);            /* bit0 PD3, bit1 PD12, bit2 PB14 */
 unsigned rf_lmx_readback(int which,unsigned reg);
 void rf_gain(int n);
+int  rf_signal(unsigned khz,int tone);   /* steady signal on port 1, LO off. tone: 1 kHz FM, LMX2572 only. 1 if on, 0 = off or not possible */
 int  rf_listen(unsigned lo_khz);    /* receive only: LO synthesizer at lo_khz, source synthesizer off. 1 if tuned */               /* receive gain selector 0..3 (PC1/PC2), as stock */

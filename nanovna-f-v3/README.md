@@ -1,7 +1,8 @@
 # JoAT SDR Antenna Analyzer firmware for the NanoVNA-F V3
 
-Version 1.6. A replacement firmware that turns the NanoVNA-F V3 into a simple antenna analyzer:
-pick a band, calibrate once, read SWR and impedance. Version 1.6 supports every screen variant the stock firmware
+Version 1.7. A replacement firmware that turns the NanoVNA-F V3 into a simple antenna analyzer:
+pick a band, calibrate once, read SWR and impedance. Version 1.7 adds a signal generator for checking receivers.
+It supports every screen variant the stock firmware
 knows, plus the newer one added in stock 0.6.3, with a power-on button chooser for units whose screen comes up split,
 white or blank (see "Screen variants" below).
 
@@ -15,6 +16,8 @@ channels) on 2.4 GHz. In 1.4, a 6 ft RG-174 SMA jumper measured 6.3 ft at spec V
 an Android phone through the JoAT SDR app, with taps and the three buttons working. In 1.6, a Rev.D unit kept its
 usual screen, and a Rev D3 unit whose screen came up split (screen ID 00 80 00) showed a correct picture on the
 TYPE2 set and kept that choice across a firmware update.
+In 1.7, the signal generator was heard on a PortaPack H4M with HackRF Pro: carrier on 445 MHz, and the FM tone on
+146 MHz, measured at 1000 Hz.
 **Not tested:** units with MAX2870 synthesizers (the code is there but has never run on one). ADS-B, 23 cm and
 GPS L1 have not been opened on hardware; they sit between bands that work.
 **Limits:** above about 3 GHz, and on the LF RFID band (100-150 kHz, below the analyzer's rated 1 MHz), use the
@@ -46,6 +49,9 @@ This is not made or supported by the NanoVNA-F manufacturer. Use at your own ris
   and one shorted sweep, and LOSS on 20 m, 10 m, 6 m, 2 m, 70 cm or 23 cm compared with the datasheet figure for
   the cable type and length, with a one-line verdict. Types: RG-58, RG-8X, RG-213 / RG-8, LMR-400, LMR-240,
   LMR-195, LMR-600, Belden 9913, RG-174, RG-316, RG-6 (75 ohm), RG-178, RG-405 and RG-402
+- Signal generator (1.7, home page 2): a steady carrier on port 1 at any frequency up to 6300 MHz, or FM with a 1 kHz
+  tone and 2.5 kHz deviation (from 23.5 MHz up, LMX2572 units only), for checking receivers. It starts off, and
+  leaving the screen switches it off
 - USB screen view (1.5): the analyzer appears as a USB serial port and sends its screen as drawing commands.
   `viewer/joatview.py` shows it on a Mac, Linux or a Raspberry Pi / HackberryPi (window, or a browser page), and
   the JoAT SDR app's Screen tab shows it on Android over USB-C OTG and on a computer. Click or tap the picture to
@@ -128,6 +134,17 @@ the unit is charging (stock does too).
 Limits: the length range is about 700 ft of RG-58 or 950 ft of LMR-400; longer cables read short. Cables over
 about 25 ft have only been checked in the simulator so far. On short jumpers the SMA connectors add a little
 delay, so the velocity factor reads a few hundredths low. Cheap "RG-316" jumpers are often RG-174.
+
+### Signal generator
+
+1. Home page 2 > **SIGNAL GEN**. Pick **2 M**, **70 CM** or type a **FREQUENCY**.
+2. **MODE** chooses a plain carrier or an FM tone. For the tone, set the receiver to narrow FM.
+3. **TURN ON**. The signal comes out of port 1 until you press TURN OFF or leave the screen.
+
+The output is up to about -10 dBm. In a cable to a receiver, fit at least 30 dB of attenuation (about 60 dB suits a
+sensitive receiver) and switch off any antenna power (bias tee) on the receiver. With an antenna on port 1 the analyzer
+is a small transmitter: use only frequencies you are allowed to transmit on. The output is not filtered, so harmonics
+are present. For some frequencies the FM tone sits up to 2.5 kHz off the number shown.
 
 ### Screen view over USB
 

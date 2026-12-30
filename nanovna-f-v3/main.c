@@ -79,6 +79,7 @@ static int scan_meas(unsigned khz,int side,int gain,float*db){   /* side 0: LO a
   unsigned d=lo>last?lo-last:last-lo; last=lo; delay_ms(d>20000u?10:3);
   last_khz=0;                                                 /* the VNA screens must re-tune from scratch afterwards */
   return rx_power(db); }
+static int sig(unsigned khz,int tone){ last_khz=0; return rf_signal(khz,tone); }   /* signal generator screen */
 static int drv_mode=-1;
 static const char* rfdrv(int press){
   if(press){ drv_mode=drv_mode<0?1:drv_mode==1?0:-1; rf_off(0); rf_init(drv_mode); }
@@ -92,7 +93,7 @@ static char* put_ram(char*e){ uint8_t v=usd_eopb0();
   e=put_s(e,v==0xFE?"224K":v==0xFF?"96K":"?"); e=put_s(e," (EOPB0 "); e=put_h4(e,v); e=put_s(e,")"); return e; }
 static void diag(void){
   char t[64]; char*e;
-  gfx_fill(0,0,LCD_W,LCD_H,BG); gfx_text(20,14,"JOAT SDR - V1.6 DIAGNOSTICS",3,ACC,BG);
+  gfx_fill(0,0,LCD_W,LCD_H,BG); gfx_text(20,14,"JOAT SDR - V1.7 DIAGNOSTICS",3,ACC,BG);
   e=put_s(t,"STRAP PC12   PULL-DOWN "); e=put_i(e,rf_strap_pd()); e=put_s(e,"   PULL-UP "); e=put_i(e,rf_strap_pu()); *e=0; gfx_text(20,70,t,3,TXT,BG);
   e=put_s(t,"DRIVER IN USE  "); e=put_s(e,rf_strap()?"LMX2572":"MAX2870"); e=put_s(e,drv_mode<0?"  (AUTO)":"  (FORCED)"); *e=0; gfx_text(20,110,t,3,TXT,BG);
   if(rf_strap()){ unsigned a=rf_lmx_readback(1,44), b=rf_lmx_readback(2,44), c=rf_lmx_readback(1,125);
@@ -211,7 +212,7 @@ static void usb_task(void){
     else if(cmd[0]=='X'){ gfx_mirror=0; mir_resync=0; }             /* stop */
     else if(cmd[0]=='t'){ int x=cmd[1]|cmd[2]<<8, y=cmd[3]|cmd[4]<<8; if(x<LCD_W&&y<LCD_H) ui_event(EV_TOUCH,x,y); }   /* tap */
     else if(cmd[0]=='b'){ if(cmd[1]>=1&&cmd[1]<=3) ui_event(cmd[1]==1?EV_LEFT:cmd[1]==2?EV_OK:EV_RIGHT,0,0); }        /* button */
-    else if(cmd[0]=='V'&&!gfx_mirror){ static const char v[]="JOAT SDR NANOVNA-F V3 V1.6\r\n"; usb_write((const uint8_t*)v,(int)sizeof v-1); }
+    else if(cmd[0]=='V'&&!gfx_mirror){ static const char v[]="JOAT SDR NANOVNA-F V3 V1.7\r\n"; usb_write((const uint8_t*)v,(int)sizeof v-1); }
     else if(cmd[0]=='I'&&!gfx_mirror){ char t[160],*p=t; p=put_s(p,"LCD PRE");                 /* panel ID, as in pumatrax's build */
       for(int i=0;i<3;i++){ *p++=' '; p=put_h4(p,panel_id[i]); }
       p=put_s(p," POST"); for(int i=0;i<3;i++){ *p++=' '; p=put_h4(p,panel_after[i]); }
@@ -219,7 +220,7 @@ static void usb_task(void){
       *p++='\r'; *p++='\n'; usb_write((const uint8_t*)t,(int)(p-t)); } } }
 int main(void){
   board_init(); touch_init(); lcd_start(); rf_init(-1); rx_init(); usb_init();
-  tcal_load(); ui_store_write=store_write; ui_store_ptr=store_ptr; ui_bl_hook=board_backlight; ui_batt_hook=board_batt_mv; ui_touch_cal_hook=calibrate; ui_rf_hook=rf_off; ui_meas_hook=meas; ui_diag_hook=diag; ui_scan_hook=scan_meas; ui_ms_hook=board_ms; ui_start();
+  tcal_load(); ui_store_write=store_write; ui_store_ptr=store_ptr; ui_bl_hook=board_backlight; ui_batt_hook=board_batt_mv; ui_touch_cal_hook=calibrate; ui_rf_hook=rf_off; ui_meas_hook=meas; ui_diag_hook=diag; ui_scan_hook=scan_meas; ui_sig_hook=sig; ui_ms_hook=board_ms; ui_start();
   uint32_t stable=buttons(), cand=stable, cnt=0, held=0; int pen=0, pcnt=0, in_band=0;
   for(;;){
     usb_task();

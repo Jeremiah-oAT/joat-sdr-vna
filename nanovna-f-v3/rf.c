@@ -106,7 +106,9 @@ unsigned rf_lmx_readback(int which,unsigned reg){        /* only meaningful if t
   tick(); SET(GPIOE,cs); tick();
   lmx_write(which,0x002014u);                              /* MUXOUT back to lock detect */
   return v; }
+static void tone_stop(void);
 void rf_init(int mode){                                    /* mode: -1 = follow the strap, 0 = MAX2870, 1 = LMX2572 */
+  tone_stop();
   R32(CRM+0x18)|=(1u<<2)|(1u<<3)|(1u<<4)|(1u<<5)|(1u<<6);
   /* Stock main() (0x08029cf6) drives PC10 high once, right after peripheral init, and never touches it again:
      the supply enable for the RF section. Without it nothing downstream is powered. */
@@ -123,7 +125,33 @@ void rf_init(int mode){                                    /* mode: -1 = follow 
   if(lmx) lmx_init(); else max_init(); }
 void rf_gain(int n){ if(n&2) SET(GPIOC,1u<<1); else CLR(GPIOC,1u<<1); if(n&1) SET(GPIOC,1u<<2); else CLR(GPIOC,1u<<2); }   /* stock 0x08011e18: PC1 = bit 1, PC2 = bit 0 */
 static int low;
+/* ---------- FM tone for the signal generator ----------
+   TMR3 interrupts 8000 times a second and moves the source's fractional numerator along an 8-step sine: 1 kHz tone,
+   2.5 kHz deviation. The denominator is 24,000,000 at a 24 MHz PFD, so the numerator is in Hz at the VCO. Datasheet
+   7.5.2: when only the numerator changes, nothing but its registers needs writing (double buffering, R62, is off).
+   SPI2 belongs to the interrupt while the tone runs, so tone_stop() comes before every other synthesizer write. */
+#define TMR3 0x40000400u
+static uint32_t tone_num[8]; static volatile unsigned tone_i;
+static void tone_stop(void){ if(!(R32(CRM+0x1C)&2u)) return;
+  R32(0xE000E180u)=1u<<29; __asm__ volatile("dsb\nisb");
+  R32(TMR3+0x00)=0; R32(TMR3+0x0C)=0; R32(TMR3+0x10)=0; R32(0xE000E280u)=1u<<29; }
+void TMR3_IRQHandler(void){
+  R32(TMR3+0x10)=0; (void)R32(TMR3+0x10);
+  unsigned i=tone_i; uint32_t a=tone_num[i], b=tone_num[(i+7u)&7u]; tone_i=(i+1u)&7u;
+  if((a^b)>>16) lmx_write(1,0x2A0000u|(a>>16));
+  lmx_write(1,0x2B0000u|(a&0xFFFFu)); }
+static void tone_start(uint32_t khz){
+  static const int16_t s[8]={0,1768,2500,1768,0,-1768,-2500,-1768};       /* Hz at the output */
+  uint32_t div=1; if(khz<=3200000u){ div=2; while(khz*div<3200000u||(div<256u&&khz*div==3200000u)) div<<=1; }   /* as lmx_set */
+  int32_t num=(int32_t)((khz*div)%24000u)*1000, d=(int32_t)(2500u*div);
+  if(num<d) num=d; else if(num>23999999-d) num=23999999-d;                 /* stay clear of an N step: moves the centre by 2.5 kHz at most */
+  for(int i=0;i<8;i++) tone_num[i]=(uint32_t)(num+s[i]*(int32_t)div);
+  tone_i=0; lmx_write(1,0x2A0000u|(tone_num[7]>>16)); lmx_write(1,0x2B0000u|(tone_num[7]&0xFFFFu));
+  R32(CRM+0x1C)|=2u; (void)R32(CRM+0x1C);
+  R32(TMR3+0x00)=0; R32(TMR3+0x28)=0; R32(TMR3+0x2C)=5999u; R32(TMR3+0x14)=1u; R32(TMR3+0x10)=0;   /* 48 MHz / 6000 */
+  R32(TMR3+0x0C)=1u; R32(0xE000E100u)=1u<<29; R32(TMR3+0x00)=1u; __asm__ volatile("cpsie i"); }
 int rf_carrier(unsigned khz){
+  tone_stop();
   if(khz<50u||khz>6300000u){ rx_lowsrc(0); low=0; if(lmx) lmx_off(); else max_off(); CLR(GPIOA,1u<<8); return 0; }
   CLR(GPIOE,1u<<0);
   CLR(GPIOC,(1u<<1)|(1u<<2));                         /* gain selector 0 (stock 0x08011d78 uses 0 at every frequency) */
@@ -140,8 +168,19 @@ int rf_carrier(unsigned khz){
   if(lmx){ lmx_set(1,khz); lmx_set(2,khz+44990u); } else { max_set(1,khz); max_set(2,khz+44990u); }
   return 1; }
 
+int rf_signal(unsigned khz,int tone){
+  if(!khz) return rf_carrier(0);
+  if(tone&&(!lmx||khz<23500u)) return 0;
+  if(!rf_carrier(khz)) return 0;
+  if(lmx) lmx_write(2,0x2C00E3u); else { max_write(2,0); max_write(2,4); }    /* no LO: nothing 45 MHz away can leak out */
+  CLR(GPIOC,1u<<3);                                                          /* switch as while the reflection is measured */
+  delay_ms(12);
+  if(tone) tone_start(khz);
+  return 1; }
+
 int rf_listen(unsigned lo){                           /* drone scan: first LO only; the source stays switched off */
   if(lo<23500u||lo>6400000u) return 0;
+  tone_stop();
   if(low){ rx_lowsrc(0); low=0; }
   CLR(GPIOE,1u<<0); SET(GPIOA,1u<<8); SET(GPIOA,1u<<7);
   if(lmx){ lmx_write(1,0x2C00E3u); lmx_set(2,lo); } else { max_write(1,0); max_write(1,4); max_set(2,lo); }
