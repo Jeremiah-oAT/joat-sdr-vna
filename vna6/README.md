@@ -37,6 +37,9 @@ Holding the **bottom** button while switching on starts the chip's own USB loade
 See [j0at.com/firmware/vna6](https://j0at.com/firmware/vna6/#first). Never choose RDP Level 2: that locks the chip
 permanently.
 
+Holding the second button while switching on a factory VNA6 opens HTOOL's own loader (`loader vna6-v1.0.6 ready` on the
+tested unit). It is not used to install JoAT SDR, and it is erased together with the factory firmware.
+
 ## Building
 
 Needs LLVM `clang`, `ld.lld` and Python 3:
