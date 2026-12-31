@@ -3,3 +3,5 @@
 update.bin
 nanovna-h/jsdr/
 .DS_Store
+*.map
+vna6/JoAT_VNA6_*.bin
