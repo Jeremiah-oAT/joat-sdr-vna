@@ -7,9 +7,9 @@ read SWR and impedance. Downloads and documentation: **[j0at.com/firmware](https
 |---|---|---|---|
 | [`nanovna-f-v3/`](nanovna-f-v3/) | NanoVNA-F V3 (Sysjoint) | 1.8 | Written from scratch. Band presets, cable tester, waterfall and drone scan, nearby-signal scan with fox hunt meter, signal generator, live screen view over USB, every stock screen variant |
 | [`nanovna-h/`](nanovna-h/) | NanoVNA-H v3.6 / v3.7 | 1.0 | Built on DiSlord's NanoVNA-D; JoAT user interface on top |
-| [`vna6/`](vna6/) | HTOOL VNA6 (board `11/29`) | 0.3.54 beta | Written from scratch. 25-5950 MHz sweep, SIGINT and fox hunt, updates over a USB drive. **Flash at your own risk: installing it erases HTOOL's firmware for good. Read the folder's README first.** |
+| [`vna6/`](vna6/) | HTOOL VNA6 (board `11/29`) | 0.4.1 beta | Written from scratch, same menus as the F V3. 25-5950 MHz sweep, SIGINT and fox hunt, updates over a USB drive. **Flash at your own risk: installing it erases HTOOL's firmware for good. Read the folder's README first.** |
 
-Releases are tagged per unit: `nanovna-f-v3-v1.8`, `nanovna-h-v1.0`, `vna6-v0.3.54` and so on. Each folder's README says how to build it.
+Releases are tagged per unit: `nanovna-f-v3-v1.8`, `nanovna-h-v1.0`, `vna6-v0.4.1` and so on. Each folder's README says how to build it.
 
 ## Credits
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Updater + main firmware -> one release .bin. GPL-3.0-or-later.
-Usage: pack.py updater.elf firmware.elf out.bin 0.3.54"""
+Usage: pack.py updater.elf firmware.elf out.bin 0.4.1"""
 import hashlib, struct, sys, zlib
 from pathlib import Path
 

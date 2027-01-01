@@ -1,6 +1,6 @@
 /* fmc.c -- FMC-based LCD driver for VNA6 STM32H743VIT6
  *
- * v0.3.54: Pin finder ignores PC0; muted pins stay muted.
+ * v0.3.55: Pin finder ignores PC0; muted pins stay muted.
  * v0.3.35: Find the synthesizer references and try to lock.
  * v0.3.34: MAX2871 link test (synth.c).
  * v0.3.33: Clearer pin finder.
@@ -926,7 +926,7 @@ void cap_start(void) {
     DWT_CYCCNT = 0;
     DWT_CTRL |= 1u;
     barrier();
-    usb_send_text("CAP v0.3.54: rise time, cycles x10 (weak pulls only)\r\n");
+    usb_send_text("CAP v0.4.1: rise time, cycles x10 (weak pulls only)\r\n");
     cap_timer = systick_cnt;
     cap_state = 1;
 }
@@ -1194,7 +1194,7 @@ void fmc_poll(void) {
 
     case 1:
         p = buf;
-        p = fs(p, "FMC INIT (v0.3.54 CS=PD13 RST=PD3)\r\n");
+        p = fs(p, "FMC INIT (v0.4.1 CS=PD13 RST=PD3)\r\n");
         p = fs(p, "  STEP1 pre-GPIO\r\n");
         p = fs(p, "  PD MODER="); p = fhex8(p, R32(GD + MODER));
         p = fs(p, " AFRL=");      p = fhex8(p, R32(GD + AFRL));

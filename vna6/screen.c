@@ -311,7 +311,7 @@ static void screen_synth_lines(void) {
 static void draw_page(void) {
     fill(0, 0, LCD_W, LCD_H, BLACK);
     text(166, 16, "JOAT SDR VNA6", 6, WHITE);
-    text(244, 70, "J0AT.COM   V0.3.54 TEST", 2, CYAN);
+    text(244, 70, "J0AT.COM   V0.4.1 TEST", 2, CYAN);
     text(88, 104, "PIN FINDER", 3, AMBER);
     text(88, 134, "TOUCH A PART THROUGH 1K TO GROUND OR 3.3V", 2, WHITE);
     text(88, 298, "SYNTH", 3, AMBER);

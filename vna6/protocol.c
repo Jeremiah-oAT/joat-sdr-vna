@@ -118,10 +118,10 @@ const char *command_byte(Command *c,uint8_t b) {
         if(eq(c->buf,"LCD:PINS")) { screen_pins_page(1); return "Pin finder. LCD:HOME goes back\r\n"; }
         if(eq(c->buf,"RX:SCAN")) { synth_rx(0); return 0; }
         if(eq(c->buf,"RX:MAP")) { synth_rx(1); return 0; }
-        if(eq(c->buf,"*IDN?")) return "JOAT,VNA6,DIAG,0.3.54\r\n";
+        if(eq(c->buf,"*IDN?")) return "JOAT,VNA6,DIAG,0.4.1\r\n";
         if(eq(c->buf,"PING")||eq(c->buf,"PING?")) return "PONG\r\n";
-        if(eq(c->buf,"VER?")) return "0.3.54\r\n";
-        if(eq(c->buf,"HELP?")) return "*IDN? PING? VER? HELP? LCD:BUS? LCD:ID? LCD:TEST16 LCD:TEST8 LCD:CHECK? LCD:STATUS? LCD:SCAN? LCD:FMC? LCD:CAP LCD:HOME LCD:ROT TOUCH:CAL PIN:LIST LCD:BARS LCD:BARS0 LCD:FMCDUMP LCD:FAULT? DFU SYN:CHECK SYN:REF SYN:OFF RF:U4 RF:U9 RF:U4A RF:U4B RF:U9A RF:U9B RF:OFF VNA VNA:800:1000 VNA:FULL VNA:CAL VNA:VIEW VNA:RAW VNA:DATA VNA:S2P VNA:TIME VNA:SETTLE SIG SIG:DIAG SIG:OFF FOX:146.565 RX:SCAN RX:MAP SWEEP:U4 SWEEP:U9 SW? SW:C1..SW:C32 SW:TEST SW:28 SW:35 SW:37 SW:38 SW:39 SW:0 SW:1 SW:OFF U7:TEST U11:TEST CLK:OFF I2C:SCAN U7:DUMP U11:DUMP\r\n";
+        if(eq(c->buf,"VER?")) return "0.4.1\r\n";
+        if(eq(c->buf,"HELP?")) return "*IDN? PING? VER? HELP? LCD:BUS? LCD:ID? LCD:TEST16 LCD:TEST8 LCD:CHECK? LCD:STATUS? LCD:SCAN? LCD:FMC? LCD:CAP LCD:HOME LCD:ROT TOUCH:CAL PIN:LIST LCD:BARS LCD:BARS0 LCD:FMCDUMP LCD:FAULT? DFU SYN:CHECK SYN:REF SYN:OFF RF:U4 RF:U9 RF:U4A RF:U4B RF:U9A RF:U9B RF:OFF VNA VNA:800:1000 VNA:FULL VNA:CAL VNA:VIEW VNA:RAW VNA:DATA VNA:S2P VNA:TIME VNA:SETTLE SIG SIG:DIAG SIG:TEST SIG:OFF FOX:146.565 RX:SCAN RX:MAP SWEEP:U4 SWEEP:U9 SW? SW:C1..SW:C32 SW:TEST SW:28 SW:35 SW:37 SW:38 SW:39 SW:0 SW:1 SW:OFF U7:TEST U11:TEST CLK:OFF I2C:SCAN U7:DUMP U11:DUMP\r\n";
         /* GPIO-based LCD diagnostics (from v0.3.3) */
         if(eq(c->buf,"LCD:BUS?")) return lcd_bus();
         if(eq(c->buf,"LCD:ID?")||eq(c->buf,"LCD:CHECK?")) return lcd_request();

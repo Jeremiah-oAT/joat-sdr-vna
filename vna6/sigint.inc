@@ -1,5 +1,5 @@
 /* SIGINT and FOX HUNT for the VNA6: receive only, antenna on RX. Included by
- * vna.c. GPL-3.0-or-later. Screens, service names and method follow JoAT SDR
+ * ui.c. GPL-3.0-or-later. Screens, service names and method follow JoAT SDR
  * for the NanoVNA-F V3; the receiver does not. It hears about 17 kHz, so U9
  * sweeps over the range without gaps while the converter runs.
  *
@@ -8,10 +8,11 @@
  * within 40 MHz, so that a wide signal does not hide itself. What stands out is looked at again with the LO 45 MHz below, which removes images 90 MHz
  * away. FOX HUNT stays on one frequency. */
 #define IFK 45000u
+#define PA6 4u                      /* index in adc.c */
 #define SGX 14
 #define SGY 62
 #define SGH 140
-#define SGCOL 216
+#define SGCOL 192
 #define SGROW 6
 #define NPK 16
 #define SGMAX 66000u
@@ -36,9 +37,9 @@ static struct { uint32_t f; uint8_t ex, foc; } sg_rd[SGROW];
 static struct { uint32_t f; uint8_t real, left; } sg_seen[32];
 static uint8_t sg_col[SGCOL], sg_drawn[SGCOL], sg_band[SGCELLS], sg_fl[SGMAX / 256u + 1u];
 static unsigned sg_map, sg_r, sg_thr, sg_learn, sg_hold, sg_blk, sg_npk, sg_pass, sg_ms, sg_sn, sg_bad, sg_clip, sg_miss, sg_us;
+static unsigned sg_test, sg_line, sg_say;       /* sg_say: SIG:DIAG, a line at a time */
 static uint32_t sg_pos, sg_t0, sg_tmap;
-static int sg_pick;                             /* -1 none, 0.. a line, sg_shown() = type a frequency */
-static const uint8_t sg_thr_db[4] = {12, 8, 18, 25};
+static const uint8_t sg_thr_db[4] = {12, 18, 25, 8};
 static unsigned sg_n0(void) { return (sgr[sg_r].split - sgr[sg_r].f0) / sgr[sg_r].st0; }
 static unsigned sg_n(void) { return sg_n0() + (sgr[sg_r].f1 - sgr[sg_r].split) / sgr[sg_r].st1; }
 static uint32_t sg_khz(unsigned i) { const unsigned n = sg_n0(); return i < n ? sgr[sg_r].f0 + i * sgr[sg_r].st0 : sgr[sg_r].split + (i - n) * sgr[sg_r].st1; }
@@ -60,6 +61,8 @@ static const struct { uint32_t a, b; const char *n; } svc[] = {
     {1710000, 2200000, "CELL / DECT"}, {2400000, 2484000, "WIFI / BT"}, {2484000, 2700000, "CELL"}, {3300000, 4000000, "5G CELL"},
     {5150000, 5925000, "5 GHZ WIFI"}, {5925000, 6400000, "WIFI 6E"}, {0, 0, 0}};
 static const char *sg_svc(uint32_t f) { for (unsigned i = 0; svc[i].n; i++) if (f >= svc[i].a && f <= svc[i].b) return svc[i].n; return ""; }
+static char *put(char *p, const char *s) { p = put_s(p, s); *p = 0; return p; }
+static char *dec(char *p, unsigned n) { p = put_u(p, n); *p = 0; return p; }
 static char *put_f3(char *p, uint32_t khz) {
     p = dec(p, khz / 1000u); *p++ = '.'; *p++ = (char)('0' + khz / 100u % 10u); *p++ = (char)('0' + khz / 10u % 10u); *p++ = (char)('0' + khz % 10u); *p = 0;
     return p;
@@ -88,8 +91,9 @@ static int sg_map_step(void) {
     for (unsigned k = lo; k < 64u; k++) {
         synth_lo_set(1, vco, k);
         hw_us(300);
+        /* one band in between may refuse: the end is three misses in a row */
         if (synth_lo_locked()) { if (a < 0) a = (int)k; b = (int)k; }
-        else if (a >= 0 || k > lo + 14u) { if (a >= 0 || j) break; }
+        else if ((a >= 0 && k > (unsigned)b + 2u) || (a < 0 && j && k > lo + 14u)) break;
     }
     if (a >= 0) { lo = (unsigned)a; sg_band[j] = (uint8_t)((a + b) / 2); } else { sg_band[j] = 255; sg_miss++; }
     if (++sg_map < SGCELLS) return 0;
@@ -139,13 +143,13 @@ static uint32_t sg_piece(uint32_t from, uint32_t to) {
     uint32_t stop = ((to << d) + 1u) / 3u;
     if (from - IFK < sgr[sg_r].split && to - IFK > sgr[sg_r].split) stop = (((sgr[sg_r].split + IFK) << d) + 1u) / 3u;
     if (stop > end) stop = end;
-    /* 5 kHz per 20 us where signals are narrow, 20 kHz above 1 GHz */
-    const unsigned rate = fine_part ? 5u : 20u, u = ((rate << d) + 1u) / 3u;
+    /* 7 kHz per 44 us where signals are narrow, 30 kHz above 1 GHz */
+    const unsigned rate = fine_part ? 7u : 30u, u = ((rate << d) + 1u) / 3u;
     unsigned n = (stop - vco + u - 1u) / u;
     if (!n) n = 1;
     if (n > RAMP_N - 16u) n = RAMP_N - 16u;
     const uint32_t next = vco + n * u >= stop ? stop : vco + n * u;
-    /* ten steps early, because the filter answers about three steps late */
+    /* ten steps early, because the filter answers about two steps late */
     const uint32_t early = vco > 1000000u + 10u * u ? vco - 10u * u : vco;
     const unsigned skip = (vco - early) / u;
     const uint32_t c0 = hw_cycles();
@@ -176,7 +180,7 @@ static uint32_t sg_piece(uint32_t from, uint32_t to) {
         const float x = (float)sg_raw[i] - m, e = ok ? x * x : 0;
         sum += e - w[i % 5u]; w[i % 5u] = e;
         /* the middle of these five steps, minus the delay of the filter */
-        const int k = (int)i - 2 - 3 - (int)skip;
+        const int k = (int)i - 2 - 2 - (int)skip;
         if (k < 0 || k >= (int)n) continue;
         const uint32_t f = ((vco + (unsigned)k * u) * 3u >> d) - IFK;
         if (f < sgr[sg_r].f0 || f >= sgr[sg_r].f1) continue;
@@ -189,33 +193,42 @@ static uint32_t sg_piece(uint32_t from, uint32_t to) {
     return next >= 2000000u ? 6000000u >> d : khz > from ? khz : from + 1u;
 }
 
-/* ---- drawing ------------------------------------------------------------- */
-#define PANEL 0x10A2u
-static void sg_rowbox(int y, int w, uint16_t c) { screen_fill(8, y, w, 2, c); screen_fill(8, y + 30, w, 2, c); screen_fill(8, y, 2, 32, c); screen_fill(8 + w - 2, y, 2, 32, c); }
+/* ---- drawing, as on the F V3 --------------------------------------------- */
+#define screen_fill gfx_fill
+#define screen_text(x, y, t, z, c) gfx_text(x, y, t, z, c, BG)
 static unsigned sg_shown(void) { return sg_npk < SGROW ? sg_npk : SGROW; }
+static void sg_side(int i) {
+    char t[8], *p = t;
+    *p++ = '+'; p = dec(p, sg_thr_db[sg_thr]); put(p, " DB");
+    if (i == 0) button(side_rect(0), "RANGE", sgr[sg_r].name, 2, i == focus, 0);
+    else if (i == 1) button(side_rect(1), "IGNORE ROOM", sg_learn > 1u ? "LEARNING" : sg_learn ? "ON" : "OFF", 2, i == focus, 0);
+    else if (i == 2) button(side_rect(2), "HOLD PEAKS", sg_hold ? "ON" : "OFF", 2, i == focus, 0);
+    else if (i == 3) button(side_rect(3), "SHOW ABOVE", t, 2, i == focus, 0);
+    else if (i == 4) button(side_rect(4), "FOX HUNT", "ONE FREQ", 2, i == focus, 0);
+    else button(side_rect(5), "BACK", 0, 3, i == focus, 0);
+}
 static void sg_row(unsigned k) {
     const int y = 244 + (int)k * 34;
     char t[24], *p;
-    screen_fill(8, y, 660, 32, BLACK);
+    gfx_fill(10, y, 590, 32, k < sg_npk ? PANEL : BG);
     if (k < sg_npk) {
         const SgPeak *q = &sg_pk[k];
-        const uint16_t c = q->ex >= 70u ? RED : CYAN;
         (void)put_f3(t, q->f);
-        screen_text(16, y + 5, t, 3, GREEN);
+        gfx_text(20, y + 6, t, 3, ACC, PANEL);
         p = t; *p++ = '+'; p = dec(p, q->ex / 2u); put(p, " DB");
-        screen_text(196, y + 5, t, 3, q->ex >= 70u ? RED : WHITE);
+        gfx_text(190, y + 6, t, 3, q->ex >= 70u ? WARN : TXT, PANEL);
         int w = q->ex * 110 / 120;
         if (w > 110) w = 110;
-        screen_fill(330, y + 9, 110, 14, DARK);
-        screen_fill(330, y + 9, w, 14, c);
-        screen_text(452, y + 9, sg_svc(q->f), 2, GREY);
+        gfx_fill(320, y + 9, 110, 14, GRID);
+        gfx_fill(320, y + 9, w, 14, q->ex >= 70u ? WARN : TRACE);
+        gfx_text(440, y + 9, sg_svc(q->f), 2, DIM, PANEL);
     }
-    if (sg_pick == (int)k) sg_rowbox(y, 660, WHITE);
+    if (focus == 6 + (int)k) gfx_frame(10, y, 590, 32, 2, FOCUS);
 }
 static void sg_rows(void) {
     for (unsigned k = 0; k < SGROW; k++) {
         const uint32_t f = k < sg_npk ? sg_pk[k].f : 0;
-        const uint8_t x = k < sg_npk ? sg_pk[k].ex : 0, o = sg_pick == (int)k;
+        const uint8_t x = k < sg_npk ? sg_pk[k].ex : 0, o = focus == 6 + (int)k;
         if (sg_rd[k].f == f && sg_rd[k].ex / 2u == x / 2u && sg_rd[k].foc == o) continue;
         sg_row(k);
         sg_rd[k].f = f; sg_rd[k].ex = x; sg_rd[k].foc = o;
@@ -223,67 +236,63 @@ static void sg_rows(void) {
 }
 static void sg_status(void) {
     char t[64], *p;
-    screen_fill(8, 452, 660, 24, BLACK);
-    if (sg_map < SGCELLS) { screen_text(14, 456, "TUNING THE RECEIVER...", 2, GREY); return; }
-    if (sg_miss > SGCELLS / 4u) { screen_text(14, 456, "RECEIVER ERROR - U9 DOES NOT LOCK", 2, RED); return; }
-    if (sg_clip) { screen_text(14, 456, "STRONG SIGNAL CLOSE BY - RECEIVER OVERLOADED", 2, RED); return; }
-    if (sg_learn > 1u) { screen_text(14, 456, "LEARNING THIS ROOM. KEEP YOUR TARGET OFF.", 2, AMBER); return; }
-    if (sg_pick >= 0 && sg_pick == (int)sg_shown()) { screen_text(14, 456, "PRESS HUNT TO TYPE A FREQUENCY", 2, WHITE); return; }
-    if (!sg_pass) { screen_text(14, 456, "FIRST PASS...", 2, GREY); return; }
+    gfx_fill(10, 452, 590, 24, BG);
+    if (sg_map < SGCELLS) { screen_text(14, 456, "TUNING THE RECEIVER...", 2, DIM); return; }
+    if (sg_miss > SGCELLS / 4u) { screen_text(14, 456, "RECEIVER ERROR - U9 DOES NOT LOCK", 2, WARN); return; }
+    if (sg_clip) { screen_text(14, 456, "STRONG SIGNAL CLOSE BY - RECEIVER OVERLOADED", 2, WARN); return; }
+    if (sg_learn > 1u) { screen_text(14, 456, "LEARNING THIS ROOM. KEEP YOUR TARGET OFF.", 2, WARN); return; }
+    if (!sg_pass) { screen_text(14, 456, "FIRST PASS...", 2, DIM); return; }
     p = put(t, sg_npk ? "PICK A SIGNAL TO HUNT IT" : "NOTHING ABOVE THE LIMIT");
     if (sg_ms) { p = put(p, "   PASS "); p = dec(p, sg_ms / 1000u); *p++ = '.'; *p++ = (char)('0' + sg_ms / 100u % 10u); put(p, " S"); }
-    screen_text(14, 456, t, 2, GREY);
+    screen_text(14, 456, t, 2, DIM);
 }
 static void sg_bar(unsigned c) {                /* full height = +50 dB */
     int h = sg_col[c] * SGH / 100;
     const int x = SGX + (int)c * 3, limit = sg_thr_db[sg_thr] * 2 * SGH / 100;
     sg_drawn[c] = sg_col[c];
     if (h > SGH) h = SGH;
-    screen_fill(x, SGY, 3, SGH - h, BLACK);
-    if (h < limit) screen_fill(x, SGY + SGH - limit, 3, 1, DARK);
-    screen_fill(x, SGY + SGH - h, 3, h, sg_col[c] >= 2u * sg_thr_db[sg_thr] ? RED : CYAN);
+    gfx_fill(x, SGY, 3, SGH - h, BG);
+    if (h < limit) gfx_fill(x, SGY + SGH - limit, 3, 1, GRID);
+    gfx_fill(x, SGY + SGH - h, 3, h, sg_col[c] >= 2u * sg_thr_db[sg_thr] ? WARN : TRACE);
 }
-static void box(int x, int y, int w, int h, uint16_t c) { screen_fill(x, y, w, 1, c); screen_fill(x, y + h - 1, w, 1, c); screen_fill(x, y, 1, h, c); screen_fill(x + w - 1, y, 1, h, c); }
-static void sg_keys(void);
 static void sg_draw(void) {
     char t[24], *p;
-    screen_fill(0, 0, 800, 480, BLACK);
-    screen_text(10, 10, "SIGINT", 4, GREEN);
-    screen_text(180, 8, "ANTENNA ON RX", 2, GREY);
-    screen_text(180, 28, "RECEIVE ONLY - THE SENDER IS OFF", 2, GREY);
-    box(SGX - 2, SGY - 2, SGCOL * 3 + 4, SGH + 4, GREY);
+    gfx_fill(0, 0, LCD_W, LCD_H, BG);
+    screen_text(10, 10, "SIGINT", 4, ACC);
+    screen_text(180, 8, "ANTENNA ON RX", 2, DIM);
+    screen_text(180, 28, "RECEIVE ONLY - THE SENDER IS OFF", 2, DIM);
+    gfx_frame(SGX - 2, SGY - 2, SGCOL * 3 + 4, SGH + 4, 1, EDGE);
     for (unsigned c = 0; c < SGCOL; c++) sg_bar(c);
     (void)dec(t, sgr[sg_r].f0 / 1000u);
-    screen_text(SGX, SGY + SGH + 8, t, 2, GREY);
-    if (!sg_r) screen_text(SGX + (int)(sg_n0() * SGCOL / sg_n()) * 3 - 24, SGY + SGH + 8, "1000", 2, GREY);
+    screen_text(SGX, SGY + SGH + 8, t, 2, DIM);
+    if (!sg_r) screen_text(SGX + (int)(sg_n0() * SGCOL / sg_n()) * 3 - 24, SGY + SGH + 8, "1000", 2, DIM);
     p = dec(t, sgr[sg_r].f1 / 1000u); put(p, " MHZ");
-    int w = 0;
-    while (t[w]) w++;
-    screen_text(SGX + SGCOL * 3 - 12 * w, SGY + SGH + 8, t, 2, GREY);
+    screen_text(SGX + SGCOL * 3 - gfx_textw(t, 2), SGY + SGH + 8, t, 2, DIM);
     for (unsigned k = 0; k < SGROW; k++) { sg_rd[k].f = 1; sg_rd[k].foc = 9; }
-    sg_rows(); sg_keys(); sg_status();
+    sg_rows(); for (int i = 0; i < 6; i++) sg_side(i); sg_status();
 }
 
 /* ---- finding signals ------------------------------------------------------ */
 static void sg_reset(void) {
-    sg_pos = 0; sg_blk = sg_npk = sg_pass = sg_ms = sg_clip = 0; sg_pick = -1; sg_t0 = diag.heartbeat;
+    sg_pos = 0; sg_blk = sg_npk = sg_pass = sg_ms = sg_clip = 0; if (screen == S_SINT && focus > 5) focus = 0; sg_t0 = diag.heartbeat;
     for (unsigned c = 0; c < SGCOL; c++) sg_col[c] = 0;
     for (unsigned k = 0; k < 32u; k++) sg_seen[k].left = 0;
     for (unsigned k = 0; k < sizeof sg_fl; k++) sg_fl[k] = 0;
     for (unsigned i = 0; i < SGMAX / 4u; i++) ((uint32_t *)(void *)sg_cur)[i] = 0;
 }
-static void sg_sort(void) {
-    const uint32_t was = sg_pick >= 0 && sg_pick < (int)sg_shown() ? sg_pk[sg_pick].f : 0;
+static uint32_t sg_held(void) { return screen == S_SINT && focus > 5 && focus < 6 + (int)sg_npk ? sg_pk[focus - 6].f : 0; }
+/* Loudest first. The frame stays on its signal: `was` is its frequency before the list changed. */
+static void sg_sort(uint32_t was) {
     for (unsigned i = 1; i < sg_npk; i++) {
         const SgPeak p = sg_pk[i];
         unsigned j = i;
         while (j && sg_pk[j - 1u].ex < p.ex) { sg_pk[j] = sg_pk[j - 1u]; j--; }
         sg_pk[j] = p;
     }
-    if (!was) return;                           /* the choice stays with its signal */
-    sg_pick = -1;
-    for (unsigned k = 0; k < sg_shown(); k++) if (apart(sg_pk[k].f, was) <= sg_rad(was)) { sg_pick = (int)k; return; }
-    sg_keys();
+    if (screen != S_SINT || focus < 6) return;
+    for (unsigned k = 0; was && k < sg_shown(); k++) if (apart(sg_pk[k].f, was) <= sg_rad(was)) { focus = 6 + (int)k; return; }
+    if (focus >= 6 + (int)sg_shown()) focus = sg_npk ? 5 + (int)sg_shown() : 0;
+    if (focus < 6) sg_side(focus);
 }
 static uint32_t sg_reach(uint32_t f, uint32_t width) { return width / 2u + sg_rad(f); }
 static void sg_add(uint32_t f, uint8_t ex, uint32_t width) {
@@ -317,14 +326,23 @@ static uint8_t sg_ex(unsigned i, int fl) {
  * chances. A point of the ramp adds up five steps, so it reads 7 dB more than a
  * standing look at the same power. */
 static int sg_real(uint32_t f, unsigned level, unsigned fl) {
-    const float a = (float)level / 2.f - 16.f, b = (float)fl / 2.f - 2.f, want = a > b ? a : b;
+    const float a = (float)level / 2.f - 16.f, b = (float)fl / 2.f + 0.5f, want = a > b ? a : b;
     if (apart(f, 90000u) < 300u) return 1;      /* the LO would be on 45 MHz itself */
     if (f >= 70000u) {
-        for (unsigned k = 0; k < 3u; k++) if (sg_look(f, 1, 60, 0) > want) return 1;
+        /* not three times at the same place: a plain carrier 5 kHz off comes out
+         * at 0 Hz there, where nothing is heard. Up to v0.3.56 it was then taken for an image */
+        static const signed char off[6] = {0, 4, -4, 0, 4, -4};
+        for (unsigned k = 0; k < 6u; k++) if (sg_look((uint32_t)((int)f + off[k]), 1, 60, 0) > want) return 1;
         return 0;
     }
     /* too low for that: is the same thing 90 MHz up? */
-    return sg_look(f + 90000u, 0, 60, 0) < sg_look(f, 0, 60, 0) - 8.f;
+    float here = -99.f, up = -99.f;
+    for (int d = -4; d <= 4; d += 4) {
+        const float p = sg_look((uint32_t)((int)f + d), 0, 60, 0), q = sg_look((uint32_t)((int)f + 90000 + d), 0, 60, 0);
+        if (p > here) here = p;
+        if (q > up) up = q;
+    }
+    return up < here - 8.f;
 }
 /* Centre of a narrow signal, on a 2.5 kHz grid */
 static uint32_t sg_centre(uint32_t f) {
@@ -336,6 +354,7 @@ static uint32_t sg_centre(uint32_t f) {
     return (uint32_t)((int)f + (int)(c < 0 ? c - 0.5f : c + 0.5f));
 }
 static void sg_block(unsigned a, unsigned b) {  /* points a to b - 1 are fresh */
+    const uint32_t was = sg_held();
     uint16_t h[256];
     for (unsigned i = 0; i < 256u; i++) h[i] = 0;
     /* one point is missing at each change of the divider */
@@ -398,7 +417,7 @@ static void sg_block(unsigned a, unsigned b) {  /* points a to b - 1 are fresh *
         sg_col[c] = (uint8_t)m;
         if (sg_drawn[c] != sg_col[c]) sg_bar(c);
     }
-    if (sg_learn < 2u) { sg_sort(); if (mode == M_SIG) sg_rows(); }
+    if (sg_learn < 2u) { sg_sort(was); sg_rows(); }
 }
 static void sg_step(void) {
     if (sg_map < SGCELLS) { if (sg_map_step()) { sg_status(); sg_t0 = diag.heartbeat; } return; }
@@ -410,8 +429,8 @@ static void sg_step(void) {
     const unsigned at = done ? sg_n() : sg_at(sg_pos - IFK);
     while (sg_blk < sg_nb() && sg_b0(sg_blk + 1u) <= at) { sg_block(sg_b0(sg_blk), sg_b0(sg_blk + 1u)); sg_blk++; }
     const int x = (int)(at * (SGCOL * 3u) / sg_n());
-    screen_fill(SGX, SGY + SGH + 4, x, 2, GREEN);
-    screen_fill(SGX + x, SGY + SGH + 4, SGCOL * 3 - x, 2, DARK);
+    screen_fill(SGX, SGY + SGH + 4, x, 2, BANDC);
+    screen_fill(SGX + x, SGY + SGH + 4, SGCOL * 3 - x, 2, GRID);
     if (!done) return;
     sg_pos = 0; sg_blk = 0; sg_pass++;
     for (unsigned k = 0; k < 32u; k++) if (sg_seen[k].left) sg_seen[k].left--;
@@ -422,7 +441,7 @@ static void sg_step(void) {
             const unsigned q = sg_cur[i] > 249u ? 255u : sg_cur[i] + 6u;
             if (first || q > sg_base[i]) sg_base[i] = (uint8_t)q;
         }
-        if (--sg_learn == 1u) { sg_npk = 0; sg_pick = -1; sg_rows(); sg_keys(); }
+        if (--sg_learn == 1u) { sg_npk = 0; if (focus > 5) { focus = 1; } sg_rows(); sg_side(1); }
     }
     sg_status();
     sg_clip = 0;
@@ -430,11 +449,11 @@ static void sg_step(void) {
 }
 
 /* ---- FOX HUNT ------------------------------------------------------------- */
-#define FXN 216
+#define FXN 192
 #define FXY 316
 #define FXH 116
 static uint32_t fx_f;
-static unsigned fx_wide, fx_have, fx_cnt, fx_sig, fx_tn, fx_low, fx_weak, fx_up, fx_mt, fx_odd, fx_over, fx_digit;
+static unsigned fx_wide, fx_have, fx_cnt, fx_sig, fx_tn, fx_low, fx_weak, fx_up, fx_mt, fx_odd, fx_over, fx_gain;     /* fx_gain: 0 auto, 1 high, 2 low */
 static uint8_t fx_h[FXN];
 static float fx_nz, fx_pk, fx_mx, fx_lv, fx_tr[16], fx_off;
 static const char fx_tip[] = "HOLD AT CHEST AND TURN. WEAKEST: FOX IS BEHIND";
@@ -444,73 +463,73 @@ static void fx_weaker(unsigned w) { fx_weak = w; fx_up = 0; rfsw_combo(w ? 22 : 
 static void fx_reset(void) {
     fx_have = fx_cnt = fx_tn = fx_low = fx_sig = fx_over = 0; fx_pk = fx_lv = 0; fx_mx = -1e9f; fx_off = 40.f;
     for (unsigned i = 0; i < FXN; i++) fx_h[i] = 0;
-    fx_weaker(0);
+    fx_weaker(fx_gain == 2u);
 }
-static void fx_msg(const char *t, uint16_t c) { fx_mt = 60; screen_fill(8, 450, 660, 26, BLACK); screen_text(14, 454, t, 2, c); }
+static void fx_msg(const char *t, uint16_t c) { fx_mt = 60; screen_fill(10, 450, 590, 26, BG); screen_text(14, 454, t, 2, c); }
 static void fx_col(unsigned c) {
     int h = fx_h[c] * FXH / 80;
     if (h > FXH) h = FXH;
-    screen_fill(SGX + (int)c * 3, FXY, 3, FXH - h, BLACK);
-    screen_fill(SGX + (int)c * 3, FXY + FXH - h, 3, h, CYAN);
+    screen_fill(SGX + (int)c * 3, FXY, 3, FXH - h, BG);
+    screen_fill(SGX + (int)c * 3, FXY + FXH - h, 3, h, TRACE);
 }
-static void fx_freq(void) {
-    char t[24], *p = put_f3(t, fx_f);
-    screen_fill(8, 52, 660, 44, BLACK);
-    int n = 0;
-    while (t[n]) n++;
-    put(p, " MHZ");
-    screen_text(14, 56, t, 4, WHITE);
-    if (mode == M_FOXF) {                       /* digit 0 is the kHz; skip the point */
-        const int at = n - 1 - (int)fx_digit - (fx_digit > 2u);
-        screen_fill(14 + (at < 0 ? 0 : at) * 24, 90, 20, 4, GREEN);
-    } else screen_text(330, 68, sg_svc(fx_f), 2, GREY);
+static void fx_side(int i) {
+    static const char *const g[3] = {"AUTO", "HIGH", "LOW"};
+    if (i == 0) button(side_rect(0), "FREQUENCY", "TYPE IT", 2, i == focus, 0);
+    else if (i == 1) button(side_rect(1), "FINE TUNE", "FIND CENTRE", 2, i == focus, 0);
+    else if (i == 2) button(side_rect(2), "WIDTH", fx_wide ? "WIDE" : "NARROW", 2, i == focus, 0);
+    else if (i == 3) button(side_rect(3), "RX GAIN", g[fx_gain], 2, i == focus, 0);
+    else if (i == 4) button(side_rect(4), "RESET", "PEAK + CHART", 2, i == focus, 0);
+    else button(side_rect(5), "BACK", 0, 3, i == focus, 0);
 }
 static void fx_show(void) {
     char t[24], *p = t;
     int v = (int)(fx_lv + 0.5f);
     if (v < 0) v = 0;
     if (fx_have) { *p++ = '+'; dec(p, (unsigned)v); } else put(p, "--");
-    screen_fill(8, 100, 240, 64, BLACK);
-    screen_text(14, 102, t, 8, fx_have && fx_sig ? GREEN : GREY);
-    screen_text(210, 136, "DB", 3, GREY);
+    screen_fill(10, 100, 250, 64, BG);
+    screen_text(14, 102, t, 8, fx_have && fx_sig ? ACC : DIM);
+    screen_text(210, 136, "DB", 3, DIM);
     float a = 0, b = 0;
     unsigned na = 0, nb = 0;
     for (unsigned i = 0; i < fx_tn && i < 16u; i++) { const float q = fx_tr[(fx_tn - 1u - i) & 15u]; if (i < 4u) { a += q; na++; } else { b += q; nb++; } }
     const char *s = "LISTENING...";
-    uint16_t c = GREY;
+    uint16_t c = DIM;
     if (fx_have) {
         if (!fx_sig) s = "NO SIGNAL";
-        else if (nb < 4u) { s = "SIGNAL"; c = WHITE; }
+        else if (nb < 4u) { s = "SIGNAL"; c = TXT; }
         else {
             const float d = a / (float)na - b / (float)nb;
-            if (d > 2.f) { s = "STRONGER"; c = GREEN; } else if (d < -2.f) { s = "WEAKER"; c = RED; } else { s = "STEADY"; c = WHITE; }
+            if (d > 2.f) { s = "STRONGER"; c = ACC; } else if (d < -2.f) { s = "WEAKER"; c = WARN; } else { s = "STEADY"; c = TXT; }
         }
     }
-    screen_fill(290, 104, 340, 34, BLACK);
-    screen_text(290, 104, s, 4, c);
+    screen_fill(280, 104, 320, 34, BG);
+    screen_text(280, 104, s, 4, c);
     p = put(t, "PEAK +"); p = dec(p, (unsigned)(fx_pk + 0.5f)); put(p, fx_weak ? "  VERY CLOSE" : "");
-    screen_fill(290, 144, 340, 18, BLACK);
-    screen_text(290, 144, t, 2, GREY);
+    screen_fill(280, 144, 320, 18, BG);
+    screen_text(280, 144, t, 2, DIM);
     int w = v * FXN * 3 / 80, m = (int)(fx_pk * (float)(FXN * 3) / 80.f);
     if (w > FXN * 3) w = FXN * 3;
     if (m > FXN * 3 - 3) m = FXN * 3 - 3;
-    screen_fill(SGX, 184, w, 64, v < 20 ? GREY : v < 40 ? GREEN : v < 60 ? CYAN : RED);
+    screen_fill(SGX, 184, w, 64, v < 20 ? BANDC : v < 40 ? ACC : v < 60 ? TRACE : WARN);
     screen_fill(SGX + w, 184, FXN * 3 - w, 64, PANEL);
-    if (m > w) screen_fill(SGX + m, 184, 3, 64, WHITE);
+    if (m > w) screen_fill(SGX + m, 184, 3, 64, TXT);
 }
 static void fx_draw(void) {
-    char t[8];
-    screen_fill(0, 0, 800, 480, BLACK);
-    screen_text(10, 10, "FOX HUNT", 4, GREEN);
-    screen_text(230, 8, "ANTENNA ON RX", 2, GREY);
-    screen_text(230, 28, "RECEIVE ONLY", 2, GREY);
-    fx_freq();
-    box(SGX - 2, 182, FXN * 3 + 4, 68, GREY);
-    for (int k = 0; k <= 80; k += 20) { (void)dec(t, (unsigned)k); screen_text(SGX + k * FXN * 3 / 80 - (k == 80 ? 22 : k ? 10 : 0), 256, t, 2, GREY); }
-    screen_text(14, 290, "LAST 45 SECONDS", 2, GREY);
-    box(SGX - 2, FXY - 2, FXN * 3 + 4, FXH + 4, GREY);
+    char t[24];
+    gfx_fill(0, 0, LCD_W, LCD_H, BG);
+    screen_text(10, 10, "FOX HUNT", 4, ACC);
+    screen_text(230, 8, "ANTENNA ON RX", 2, DIM);
+    screen_text(230, 28, "RECEIVE ONLY", 2, DIM);
+    put(put_f3(t, fx_f), " MHZ");
+    screen_text(14, 58, t, 4, TXT);
+    screen_text(24 + gfx_textw(t, 4), 70, sg_svc(fx_f), 2, DIM);
+    gfx_frame(SGX - 2, 182, FXN * 3 + 4, 68, 1, EDGE);
+    for (int k = 0; k <= 80; k += 20) { (void)dec(t, (unsigned)k); screen_text(SGX + k * FXN * 3 / 80 - (k == 80 ? 22 : k ? 10 : 0), 256, t, 2, DIM); }
+    screen_text(14, 290, "LAST 45 SECONDS", 2, DIM);
+    gfx_frame(SGX - 2, FXY - 2, FXN * 3 + 4, FXH + 4, 1, EDGE);
     for (unsigned i = 0; i < FXN; i++) fx_col(i);
-    sg_keys(); fx_show(); fx_msg(fx_tip, GREY); fx_mt = 0;
+    for (int i = 0; i < 6; i++) fx_side(i);
+    fx_show(); fx_msg(fx_tip, DIM); fx_mt = 0;
 }
 /* narrow: 17 kHz at the frequency. wide: the loudest of five places in 200 kHz */
 static float fx_read(uint32_t f, int *over) {
@@ -535,10 +554,10 @@ static void fx_ref(void) {                      /* noise = quietest of six place
 }
 static void fx_step(void) {
     int over;
-    if (!fx_low) { fx_ref(); if (!fx_low) { if (!fx_mt) fx_msg("RECEIVER ERROR - NO LOCK", RED); return; } }
+    if (!fx_low) { fx_ref(); if (!fx_low) { if (!fx_mt) fx_msg("RECEIVER ERROR - NO LOCK", WARN); return; } }
     float v = fx_read(fx_f, &over);
     if (v < -90.f) return;
-    if (over && !fx_weak) {                     /* overloaded: change over, and remember how much that takes away */
+    if (over && !fx_weak && !fx_gain) {                     /* overloaded: change over, and remember how much that takes away */
         fx_weaker(1);
         int o;
         const float q = fx_read(fx_f, &o);
@@ -546,7 +565,7 @@ static void fx_step(void) {
         return;
     }
     float c = v + (fx_weak ? fx_off : 0);
-    if (fx_weak && c < fx_nz + 50.f) { if (++fx_up >= 30u) { fx_weaker(0); return; } } else fx_up = 0;
+    if (fx_weak && !fx_gain && c < fx_nz + 50.f) { if (++fx_up >= 30u) { fx_weaker(0); return; } } else fx_up = 0;
     if (!fx_weak && c < fx_nz) fx_nz = c;
     if (c - fx_nz > fx_mx) fx_mx = c - fx_nz;
     if (over) fx_over = 1;
@@ -562,13 +581,13 @@ static void fx_step(void) {
         fx_h[FXN - 1u] = (uint8_t)(fx_lv > 80.f ? 80.f : fx_lv);
         fx_col(FXN - 1u);
     }
-    if (fx_over) { fx_over = 0; fx_msg("OVERLOAD: VERY CLOSE. USE A SMALLER ANTENNA", RED); }
-    if (fx_mt && !--fx_mt) { fx_msg(fx_tip, GREY); fx_mt = 0; }
+    if (fx_over) { fx_over = 0; fx_msg("OVERLOAD: VERY CLOSE. USE A SMALLER ANTENNA", WARN); }
+    if (fx_mt && !--fx_mt) { fx_msg(fx_tip, DIM); fx_mt = 0; }
     fx_show();
 }
 static void fx_find(void) {                     /* a signal up to 30 kHz off: centre on it, else listen wide */
     int o;
-    fx_msg("FINDING THE CENTRE...", WHITE);
+    fx_msg("FINDING THE CENTRE...", TXT);
     if (!fx_low) fx_ref();
     float top = -99.f;
     uint32_t at = fx_f;
@@ -580,86 +599,33 @@ static void fx_find(void) {                     /* a signal up to 30 kHz off: ce
         if (v > top) { top = v; at = f; }
         if (v > fx_nz + 10.f) wide++;
     }
-    if (top < fx_nz + 6.f) { fx_msg("NOTHING HERE RIGHT NOW", RED); return; }
-    if (wide > 12u) { fx_wide = 1; fx_reset(); fx_draw(); fx_msg("WIDE SIGNAL: LISTENING WIDE", AMBER); return; }
+    if (top < fx_nz + 6.f) { fx_msg("NOTHING HERE RIGHT NOW", WARN); return; }
+    if (wide > 12u) { fx_wide = 1; fx_reset(); fx_draw(); fx_msg("WIDE SIGNAL: LISTENING WIDE", WARN); return; }
     fx_f = sg_centre(at);
-    fx_reset(); fx_draw(); fx_msg("CENTRED ON THE SIGNAL", GREEN);
+    fx_reset(); fx_draw(); fx_msg("CENTRED ON THE SIGNAL", ACC);
 }
 
-/* ---- keys ----------------------------------------------------------------- */
-static void sg_keys(void) {
-    char t[8], *p;
-    switch (mode) {
-    case M_SIG:
-        key(0, "HOME", "", CYAN); key(1, "RANGE", sgr[sg_r].name, CYAN); key(2, "PICK", sg_npk ? "NEXT" : "", CYAN);
-        if (sg_pick >= 0) key(3, "HUNT", "", GREEN); else key(3, "MORE", "", CYAN);
-        break;
-    case M_SIGM:
-        p = t; *p++ = '+'; p = dec(p, sg_thr_db[sg_thr]); put(p, " DB");
-        key(0, "BACK", "", CYAN); key(1, "IGN ROOM", sg_learn > 1u ? "LEARNING" : sg_learn ? "ON" : "OFF", CYAN);
-        key(2, "ABOVE", t, CYAN); key(3, "HOLD", sg_hold ? "ON" : "OFF", CYAN);
-        break;
-    case M_FOX:
-        key(0, "BACK", "", CYAN); key(1, "CENTRE", "FIND IT", CYAN); key(2, "WIDTH", fx_wide ? "WIDE" : "NARROW", CYAN); key(3, "FREQ", "TYPE IT", CYAN);
-        break;
-    default:
-        key(0, "DONE", "", GREEN); key(1, "DIGIT", "< LEFT", CYAN); key(2, "MINUS", "", CYAN); key(3, "PLUS", "", CYAN);
-        break;
-    }
+/* ---- buttons -------------------------------------------------------------- */
+static void fx_go(uint32_t f, int w) { fx_f = f; fx_wide = (unsigned)w; fx_gain = 0; go(S_FOX, 0); if (screen == S_FOX) { fx_reset(); fx_draw(); } }
+static void sg_enter(void) { sg_learn = 0; sg_test = 0; sg_say = 0; sg_map = sg_miss = sg_bad = 0; sg_reset(); go(S_SINT, 0); }
+static void sg_press(int i) {
+    if (i == 0) { sg_r = (sg_r + 1u) % 6u; sg_learn = 0; sg_reset(); sg_draw(); }
+    else if (i == 1) { sg_learn = sg_learn ? 0u : 3u; if (sg_learn) { sg_npk = 0; sg_pos = 0; sg_blk = 0; sg_rows(); } sg_side(1); sg_status(); }
+    else if (i == 2) { sg_hold = !sg_hold; sg_side(2); }
+    else if (i == 3) { sg_thr = (sg_thr + 1u) & 3u; sg_npk = 0; for (unsigned c = 0; c < SGCOL; c++) sg_bar(c); sg_rows(); sg_side(3); }
+    else if (i == 4) { if (fx_f) fx_go(fx_f, (int)fx_wide); else { kp = 1; fld[0][0] = 0; fsel = 0; go(S_CUSTOM, 0); } }
+    else if (i == 5) { const int p = grid_pos(P_SINT); go(S_GRID, p >= 0 ? p : 0); }
+    else if (i - 6 < (int)sg_npk) fx_go(sg_pk[i - 6].f, sg_pk[i - 6].f >= 1000000u || sg_pk[i - 6].wide);
 }
-static void fx_go(uint32_t f, int wide) { fx_f = f; fx_wide = (unsigned)wide; mode = M_FOX; fx_reset(); fx_draw(); }
-static void sg_back(void) { fx_weaker(0); mode = M_SIG; sg_pos = 0; sg_blk = 0; sg_t0 = diag.heartbeat; sg_ms = 0; sg_draw(); }
-static void sg_press(unsigned k) {
-    static const uint32_t ten[7] = {1, 10, 100, 1000, 10000, 100000, 1000000};
-    switch (mode * 4u + k) {
-    case M_SIG * 4 + 0: mode = M_HOME; synth_rf_stop("SIGINT"); home(); break;
-    case M_SIG * 4 + 1: sg_r = (sg_r + 1u) % 6u; sg_learn = 0; sg_reset(); sg_draw(); break;
-    case M_SIG * 4 + 2: sg_pick = sg_pick > (int)sg_shown() - 1 ? -1 : sg_pick + 1; sg_rows(); sg_keys(); sg_status(); break;
-    case M_SIG * 4 + 3:
-        if (sg_pick < 0) { mode = M_SIGM; sg_keys(); }
-        else if (sg_pick < (int)sg_shown()) fx_go(sg_pk[sg_pick].f, sg_pk[sg_pick].f >= 1000000u || sg_pk[sg_pick].wide);
-        else { if (!fx_f) fx_f = 146565; fx_digit = 3; fx_wide = 0; mode = M_FOXF; fx_reset(); fx_draw(); }
-        break;
-    case M_SIGM * 4 + 0: mode = M_SIG; sg_keys(); break;
-    case M_SIGM * 4 + 1: sg_learn = sg_learn ? 0u : 3u; if (sg_learn) { sg_npk = 0; sg_pick = -1; sg_pos = 0; sg_blk = 0; sg_rows(); } sg_keys(); sg_status(); break;
-    case M_SIGM * 4 + 2: sg_thr = (sg_thr + 1u) & 3u; sg_npk = 0; sg_pick = -1; for (unsigned c = 0; c < SGCOL; c++) sg_bar(c); sg_rows(); sg_keys(); break;
-    case M_SIGM * 4 + 3: sg_hold = !sg_hold; sg_keys(); break;
-    case M_FOX * 4 + 0: sg_back(); break;
-    case M_FOX * 4 + 1: fx_find(); break;
-    case M_FOX * 4 + 2: fx_wide = !fx_wide; fx_reset(); fx_draw(); break;
-    case M_FOX * 4 + 3: fx_digit = 3; mode = M_FOXF; sg_keys(); fx_freq(); break;
-    case M_FOXF * 4 + 0: mode = M_FOX; fx_reset(); fx_draw(); break;
-    case M_FOXF * 4 + 1: fx_digit = (fx_digit + 1u) % 7u; fx_freq(); break;
-    case M_FOXF * 4 + 2: if (fx_f >= 25000u + ten[fx_digit]) fx_f -= ten[fx_digit]; fx_freq(); break;
-    case M_FOXF * 4 + 3: if (fx_f + ten[fx_digit] <= 5925000u) fx_f += ten[fx_digit]; fx_freq(); break;
-    default: break;
-    }
+static void fx_press(int i) {
+    if (i == 0) { kp = 1; fld[0][0] = 0; fsel = 0; go(S_CUSTOM, 0); }
+    else if (i == 1) fx_find();
+    else if (i == 2) { fx_wide = !fx_wide; fx_reset(); fx_draw(); }
+    else if (i == 3) { fx_gain = (fx_gain + 1u) % 3u; fx_weaker(fx_gain == 2u); fx_side(3); }
+    else if (i == 4) { fx_reset(); fx_draw(); }
+    else { fx_weaker(0); sg_pos = 0; sg_blk = 0; sg_t0 = diag.heartbeat; sg_ms = 0; go(S_SINT, 4); }
 }
-static int sg_start(void) {
-    if (synth_busy()) { usb_send_text("SIGINT: busy\r\n"); return 0; }
-    if (!screen_take()) { usb_send_text("SIGINT: the screen is not ready\r\n"); return 0; }
-    buttons_init(1);
-    screen_sample_init();
-    rfsw_default();
-    rfsw_save();
-    const int e = adc_begin(1), c = clk_if(7, 1);
-    if (e || c != 1 || !synth_vna_open()) {
-        usb_send_text("SIGINT: converter or clock chip failed\r\n");
-        adc_end(); (void)clk_if(7, 0); rfsw_restore();
-        note = "HARDWARE FAULT, SEE THE TERMINAL";
-        mode = M_HOME; home();
-        return 0;
-    }
-    synth_lo_open();
-    rfsw_combo(24);
-    on = 1; cal_step = cal_run = data_row = 0;
-    sg_map = sg_miss = sg_bad = 0; sg_learn = 0;
-    mode = M_SIG;
-    sg_reset(); sg_draw();
-    usb_send_text("SIGINT on, antenna on RX, the sender U4 is asleep\r\n");
-    return 1;
-}
-static unsigned sg_say;                         /* SIG:DIAG, a line at a time */
+
 static void sg_report(void) {
     static uint32_t since;
     char b[200], *p = b;
@@ -667,8 +633,8 @@ static void sg_report(void) {
     since = diag.heartbeat;
     const unsigned r = sg_say++ - 1u;
     if (!r) {
-        p = put(p, "SIG v0.3.54 range "); p = put(p, sgr[sg_r].name); p = put(p, " passes "); p = dec(p, sg_pass); p = put(p, " ms "); p = dec(p, sg_ms);
-        p = put(p, " step us/10 "); p = dec(p, sg_us); p = put(p, " no lock "); p = dec(p, sg_bad); p = put(p, " bands missing "); p = dec(p, sg_miss);
+        p = put(p, "SIG " VERSION " range "); p = put(p, sgr[sg_r].name); p = put(p, " passes "); p = dec(p, sg_pass); p = put(p, " ms "); p = dec(p, sg_ms);
+        p = put(p, " step us/10 "); p = dec(p, sg_us); p = put(p, " late "); p = dec(p, adc_late()); p = put(p, " no lock "); p = dec(p, sg_bad); p = put(p, " bands missing "); p = dec(p, sg_miss);
     } else if (r < 8u) { p = put(p, "MAP"); for (unsigned i = (r - 1u) * 18u; i < r * 18u && i < SGCELLS; i++) { *p++ = ' '; p = dec(p, sg_band[i]); } }
     else if (r < 40u) {                         /* noise: the middle level of 32 parts of the range */
         const unsigned a = sg_n() * (r - 8u) / 32u, z = sg_n() * (r - 7u) / 32u;
@@ -687,16 +653,57 @@ static void sg_report(void) {
     put(p, "\r\n");
     usb_send_text(b);
 }
+/* SIG:TEST: samples for a computer to look at. Receive only. Ways: 0 single
+ * samples as fast as possible, nothing moves; 1 bursts as used, nothing moves;
+ * 2 bursts, the same tuning word again and again; 3 bursts and the ramp, as used. */
+#define TN 104u
+static void sg_testing(void) {
+    static const uint32_t at[5] = {150300, 435300, 915300, 2450300, 5800300};
+    static uint32_t since;
+    char b[200], *p = b;
+    if (!usb_idle() && diag.heartbeat - since < 200u) return;
+    since = diag.heartbeat;
+    const unsigned c = sg_test - 1u, way = c % 4u;
+    if (c == 40u) { usb_send_text("TEST END\r\n"); sg_test = 0; sg_reset(); return; }
+    if (!sg_line) {
+        const uint32_t f = at[c / 4u % 5u];
+        const int ok = lo_to(f + IFK);
+        const unsigned rate = f < 1000000u ? 7u : 30u;
+        unsigned ns = 0;
+        hw_us(3000);
+        synth_ramp_by(way == 3u ? ((rate << lo_div_of(f + IFK)) + 1u) / 3u : 0u);
+        (void)adc_longest(0); (void)adc_longest(1);
+        if (way) adc_pairs(PA6, sg_raw, TN, way > 1u); else ns = adc_fast(PA6, sg_raw, TN);
+        p = put(p, "TEST "); p = dec(p, f / 1000u); p = put(p, " MHz way "); p = dec(p, way); p = put(p, " lock "); p = dec(p, (unsigned)ok);
+        p = put(p, " ns "); p = dec(p, ns);
+        p = put(p, " used us/10 "); p = dec(p, adc_longest(0) * 10u / 64u); *p++ = ' '; p = dec(p, adc_longest(1) * 10u / 64u);
+    } else {
+        *p++ = 'T';
+        for (unsigned i = (sg_line - 1u) * 8u; i < sg_line * 8u; i++) {
+            *p++ = ' '; p = dec(p, way ? sg_raw[i] : sg_raw[i] & 0xFFFFu);
+            if (!way) { *p++ = ' '; p = dec(p, sg_raw[i] >> 16); }
+        }
+    }
+    put(p, "\r\n");
+    usb_send_text(b);
+    if (++sg_line > TN / 8u) { sg_line = 0; sg_test++; }
+}
 static void sg_poll(void) {
+    if (sg_test && sg_map >= SGCELLS) { sg_testing(); return; }
     sg_report();
-    if (mode == M_SIG || mode == M_SIGM) sg_step(); else if (mode == M_FOX && sg_map >= SGCELLS) fx_step();
+    if (screen == S_SINT) sg_step(); else if (sg_map >= SGCELLS) fx_step();
     else if (sg_map < SGCELLS) (void)sg_map_step();
 }
-/* SIG, SIG:DIAG, SIG:OFF, FOX:146.565 */
+static int same(const char *a, const char *b);
+static int num(const char **s, unsigned *n);
+/* SIG, SIG:DIAG, SIG:TEST, SIG:OFF, FOX:146.565 */
 int vna_sigint_command(const char *s) {
-    if (same(s, "SIG:DIAG")) { if (on && mode >= M_SIG) sg_say = 1; else usb_send_text("Start SIGINT first\r\n"); return 1; }
-    if (same(s, "SIG:OFF")) { if (on && mode >= M_SIG) { mode = M_HOME; synth_rf_stop("SIGINT"); home(); } return 1; }
-    if (same(s, "SIG")) { if (on && mode >= M_SIG) return 1; mode = M_HOME; synth_rf_stop("SIGINT"); (void)sg_start(); return 1; }
+    const int on = live && (screen == S_SINT || screen == S_FOX);
+    if (!screen_is_vna()) { usb_send_text("SIGINT: the screen is not ready. Send LCD:HOME first\r\n"); return 1; }
+    if (same(s, "SIG:DIAG")) { if (on) sg_say = 1; else usb_send_text("Start SIGINT first\r\n"); return 1; }
+    if (same(s, "SIG:TEST")) { if (on && screen == S_SINT) { sg_test = 1; sg_line = 0; } else usb_send_text("Start SIGINT first\r\n"); return 1; }
+    if (same(s, "SIG:OFF")) { if (on) sg_press(5); return 1; }
+    if (same(s, "SIG")) { if (!on) { sg_enter(); usb_send_text(live ? "SIGINT on, antenna on RX, the sender U4 is asleep\r\n" : "SIGINT: not started\r\n"); } return 1; }
     if (s[0] != 'F' || s[1] != 'O' || s[2] != 'X' || s[3] != ':') return 0;
     s += 4;
     unsigned mhz_ = 0, khz = 0, w = 100;
@@ -705,7 +712,9 @@ int vna_sigint_command(const char *s) {
     if (*s) return 0;
     khz += mhz_ * 1000u;
     if (khz < 25000u || khz > 5925000u) { usb_send_text("FOX: 25 to 5925 MHz\r\n"); return 1; }
-    if (!(on && mode >= M_SIG)) { mode = M_HOME; synth_rf_stop("fox hunt"); if (!sg_start()) return 1; }
+    if (!on) sg_map = sg_miss = sg_bad = 0;
     fx_go(khz, khz >= 1000000u);
     return 1;
 }
+#undef screen_fill
+#undef screen_text

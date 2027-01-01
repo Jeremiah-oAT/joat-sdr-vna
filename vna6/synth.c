@@ -292,7 +292,7 @@ static void ref_step(void) {
 void synth_ref(void) {
     if (run) { usb_send_text("SYN: busy\r\n"); return; }
     screen_sample_init();
-    usb_send_text("SYN REF v0.3.54, RF outputs off, about 9 s\r\n");
+    usb_send_text("SYN REF v0.4.1, RF outputs off, about 9 s\r\n");
     pins_out();
     for (unsigned c = 0; c < 2u; c++) { ref_mhz[c] = ref_case[c] = locked[c] = 0; state[c] = 3; wr(c, 0x00000005u); }
     delay_ms(20);
@@ -455,12 +455,12 @@ void synth_rx(int map) {
     }
     rx_map = (unsigned)map; rx_pass = 0;
     if (map) {
-        usb_send_text("RX MAP v0.3.54, PA6, U4 sends 915 MHz, U9 mixes 960 MHz\r\npass sender/mixer outputs, U28 U39, then U35 U37 U38 = 000 100 010 110 001 101 011 111\r\n");
+        usb_send_text("RX MAP v0.4.1, PA6, U4 sends 915 MHz, U9 mixes 960 MHz\r\npass sender/mixer outputs, U28 U39, then U35 U37 U38 = 000 100 010 110 001 101 011 111\r\n");
         rx_round = 0;
         rx_begin();
         return;
     }
-    usb_send_text("RX SCAN v0.3.54, cable from TX to RX, two rounds of about 7 s\r\nround clock setting then tone/all for");
+    usb_send_text("RX SCAN v0.4.1, cable from TX to RX, two rounds of about 7 s\r\nround clock setting then tone/all for");
     for (unsigned k = 0; k < ADC_PINS; k++) { usb_send_text(" "); usb_send_text(adc_name(k)); }
     usb_send_text("\r\n");
     rx_round = 0;
@@ -599,18 +599,27 @@ static void rx_step(void) {
 }
 
 /* ---- live sweep ----------------------------------------------------------- */
-/* Fractional mode, 24 MHz / 2 = 12 MHz steps cut in 12, so any whole MHz at the
- * VCO. The frequency is given in 1/16 MHz; parts of a MHz only work below 375,
- * where the divider is 16 or more. JoAT approved 25 to 5950 MHz, lowest power,
- * until stopped, with an antenna, on 2026-12-30. The output divider is a power of two that keeps the VCO at 3 to 6 GHz.
- * MTLD mutes the output until the new frequency is locked. */
-void synth_tune(unsigned c, unsigned f16) {
-    unsigned d = 0;
-    if (run != 5u || f16 < 25u * 16u || f16 > (c ? 5995u : 5950u) * 16u) return;
-    while ((f16 << d) < 3000u * 16u) d++;
-    const unsigned vco = (f16 << d) / 16u;
+/* Fractional mode, 24 MHz / 2 = 12 MHz steps cut in 4000, so 3 kHz at the VCO.
+ * The output divider is a power of two that keeps the VCO at 3 to 6 GHz. JoAT
+ * approved 25 to 5950 MHz, lowest power, until stopped, with an antenna, on
+ * 2026-12-30. MTLD mutes the output until the new frequency is locked.
+ * U9 must run exactly 45 MHz above U4: U9 gets the nearest 3 kHz step, and what
+ * is 45 MHz below that is always a whole number of steps for U4 too, because
+ * U4's divider is never the smaller one and 45 MHz = 15000 steps. */
+static void vco_quick(unsigned c, unsigned d, unsigned n) {
     wr_quick(c, 0x60800404u | (d << 20) | (240u << 12) | 0x20u);
-    wr_quick(c, ((vco / 12u) << 15) | ((vco % 12u) << 3));
+    wr_quick(c, ((n / 4000u) << 15) | ((n % 4000u) << 3));
+}
+void synth_tune(unsigned khz) {
+    unsigned d = 0, e = 0;
+    if (run != 5u || khz < 25000u || khz > 5950000u) return;
+    while (((khz + 45000u) << e) < 3000000u) e++;
+    const unsigned lo = (((khz + 45000u) << e) + 1u) / 3u;
+    /* U4 in units of 3 kHz / 2^e */
+    const unsigned u = lo - (15000u << e);
+    while (d < 7u && ((u * 3u) << d) >> e < 3000000u) d++;
+    if (d < e) d = e;
+    vco_quick(0, d, u << (d - e)); vco_quick(1, e, lo);
 }
 /* ---- U9 as a receiver tuner, for SIGINT ----------------------------------- */
 /* VCO in units of 3 kHz (12 MHz / 4000). The chip has 64 overlapping VCO bands.
@@ -619,14 +628,13 @@ void synth_tune(unsigned c, unsigned f16) {
  * ms. Reading the band back (register 6) left the chip without its search, so
  * the bands are found by trying them and watching lock detect. */
 #ifdef HOST
-static void half(uint32_t v, int lo) {
-    for (int i = lo ? 15 : 31; i >= (lo ? 0 : 16); i--) { pe_write(DATA, (v >> i) & 1u); pe_write(5, 1); pe_write(5, 0); }
+static void bits(uint32_t v, unsigned n) {
+    for (; n--; v <<= 1) { pe_write(DATA, v >> 31); pe_write(5, 1); pe_write(5, 0); }
 }
 #else
-/* 16 bits to U9 in a few us: data changes with the falling clock */
-static void half(uint32_t v, int lo) {
-    if (lo) v <<= 16;
-    for (unsigned i = 0; i < 16u; i++, v <<= 1) {
+/* The top n bits of v to U9, about 0.7 us each: data changes with the falling clock */
+static void bits(uint32_t v, unsigned n) {
+    for (; n--; v <<= 1) {
         R32(GE + 24u) = (1u << 21) | (v >> 31 ? 1u << 3 : 1u << 19);
         __asm__ volatile ("dsb sy" ::: "memory");
         R32(GE + 24u) = 1u << 5;
@@ -636,7 +644,8 @@ static void half(uint32_t v, int lo) {
 }
 #endif
 static void latch(void) { pe_write(6, 1); pause_short(); pe_write(6, 0); }
-static void wr_lo(uint32_t v) { half(v, 0); half(v, 1); latch(); }
+static void wr_lo(uint32_t v) { bits(v, 32); latch(); }
+static unsigned lo_first;                       /* bits sent between the two samples of a pair: 0, the test also tries 8 */
 static unsigned lo_d, lo_n, lo_f, lo_u;
 static uint32_t lo_word(void) { return (lo_n << 15) | (lo_f << 3); }
 void synth_lo_open(void) {                          /* after synth_vna_open: U4 asleep, U9 in 3 kHz steps */
@@ -658,14 +667,15 @@ int synth_lo_locked(void) {
     for (unsigned i = 0; i < 12u; i++) { if (!pin_read(1, 7)) return 0; pause_us(); }
     return 1;
 }
-/* A ramp: before it, the first step; then in turn the two halves of a step. */
-void synth_ramp_by(unsigned u) { lo_u = u; }
+/* A step of the ramp in two parts, one after each sample. */
+void synth_ramp_by(unsigned u) { lo_u = u; lo_first = 0; }
+void synth_ramp_first(unsigned n) { lo_first = n; }
 void synth_ramp_a(void) {
     lo_f += lo_u;
     if (lo_f >= 4000u) { lo_f -= 4000u; lo_n++; }
-    half(lo_word(), 0);
+    if (lo_first) bits(lo_word(), lo_first);
 }
-void synth_ramp_b(void) { half(lo_word(), 1); latch(); }
+void synth_ramp_b(void) { bits(lo_word() << lo_first, 32u - lo_first); latch(); }
 int synth_vna_open(void) {
     if (run) return 0;
     synth_quiet();
@@ -678,7 +688,7 @@ int synth_vna_open(void) {
             wr(c, 0x60800404u | (240u << 12));      /* outputs off */
             wr(c, 0x0000000Bu);
             wr(c, 0x00008E42u | (6u << 26));        /* R = 2, fractional lock detect on MUX */
-            wr(c, 0x20008001u | (12u << 3));        /* steps of 1/12 */
+            wr(c, 0x20008001u | (4000u << 3));      /* steps of 1/4000 */
             wr(c, 300u << 15);
         }
         delay_ms(20);
@@ -698,7 +708,7 @@ int synth_state(int which) { return (int)state[which == 9]; }
 void synth_check(void) {
     if (run) { usb_send_text("SYN: busy\r\n"); return; }
     screen_sample_init();
-    usb_send_text("SYN CHECK v0.3.54, RF outputs off, about 5 s\r\n");
+    usb_send_text("SYN CHECK v0.4.1, RF outputs off, about 5 s\r\n");
     run = 1; when = diag.heartbeat;
     begin(0);
 }

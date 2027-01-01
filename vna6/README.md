@@ -14,19 +14,20 @@ Replacement firmware written from scratch. Contains no HTOOL code.
 
 ## What it does
 
-- Live sweep 25 to 5950 MHz: levels (reflection and TX to RX), SWR and Smith chart, with a marker
-- Bands: full, 100-3000, VHF low, 2 m, 70 cm, LoRa 915, ADS-B, 23 cm, GPS, Wi-Fi 2.4, Wi-Fi 5, FPV 5.8
-- Open / short / load / cable calibration, saved in the unit
+- Same menus as JoAT SDR for the NanoVNA-F V3: band pads, custom range, US / EU band edges
+- Sweep 25 to 5950 MHz as SWR, Smith chart, both, waterfall, or levels (reflection and TX to RX), with a marker
+- 25 bands from CB and 10 m to Wi-Fi and FPV 5.8, plus a custom range
+- Open / short / load / cable calibration, saved for each band. A band without its own uses the FULL one
 - SIGINT: receive-only scan with a list of the strongest signals, and a fox hunt meter
 - Firmware updates by dropping a file on a USB drive
-- Works with the four buttons. **Touch does not work yet.**
+- Works with the four buttons, top to bottom: BACK, LEFT, OK, RIGHT. **Touch does not work yet.**
 
-The sweep transmits from the TX connector, at the synthesizer's lowest power setting. Use a cable, a load or an antenna
-you may transmit on, and press STOP when you are done. SIGINT and fox hunt keep the sender off.
+**Opening a band starts the sweep, and it transmits** from the TX connector at the synthesizer's lowest power setting. Use a
+cable, a load or an antenna you may transmit on. BACK stops it. SIGINT and fox hunt keep the sender off.
 
 ## Updating a VNA6 that already runs JoAT SDR (v0.3.47 or newer)
 
-1. TOOLS > USB UPDATE > YES, or hold the **top** button while switching on.
+1. MENU > USB UPDATE > YES (v0.3: TOOLS > USB UPDATE), or hold the **top** button while switching on.
 2. A drive named `VNA6` appears. Copy the `.bin` onto it. The unit checks the file, installs it and restarts.
 
 Holding the **bottom** button while switching on starts the chip's own USB loader (DFU) instead, for the
@@ -46,16 +47,17 @@ Needs LLVM `clang`, `ld.lld` and Python 3:
 
     sh build.sh
 
-This makes `JoAT_VNA6_v0.3.54.bin`. Built with clang 18.1.3, the release has SHA-256
-`9e312ad04f472683b2a01de12aba0690876d00204a7138e8448647644ee1ed8f`.
+This makes `JoAT_VNA6_v0.4.1.bin`. Built with clang 18.1.3, the release has SHA-256
+`24ff45c444945ea47349d15f3858245a6f13e50de7c29b8654e0290196bcac5b`.
 
 | Path | What it is |
 |---|---|
-| `vna.c`, `sigint.inc` | Sweep, calibration, screens, SIGINT and fox hunt |
+| `vna.c` | Measuring one frequency, buttons |
+| `ui.c`, `sigint.inc`, `draw.c` | Menus, charts, calibration, SIGINT and fox hunt |
 | `synth.c`, `rfsw.c`, `adc.c` | Synthesizers, signal path switches, receiver |
 | `lcd.c`, `fmc.c`, `screen.c` | Display |
 | `usb.c`, `protocol.c` | USB serial port |
-| `store.c` | Saved calibration (0x081E0000) |
+| `store.c` | Saved calibrations and settings (0x08100000 to 0x081BFFFF) |
 | `updater/` | The first 128 KB: the USB drive and the file check |
 | `pack.py` | Joins updater and firmware into one file with a check value |
 

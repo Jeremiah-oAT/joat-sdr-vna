@@ -14,12 +14,13 @@ void synth_sweep(int which, unsigned outs); /* the same signal, 32 switch combin
 int  synth_sweeping(void);
 /* for vna.c: open = both chips set up, outputs muted; synth_rf_stop() ends it */
 int  synth_vna_open(void);
-void synth_tune(unsigned c, unsigned f16);  /* 0 = U4, 1 = U9; in 1/16 MHz; output A on */
+void synth_tune(unsigned khz);   /* U4 to khz, U9 45 MHz above it, both on output A */
 int  synth_vna_locked(void);
 void synth_lo_open(void);
 void synth_lo_set(unsigned div, unsigned vco, unsigned band);   /* vco in 3 kHz, 1000000 to 2000000 */
 int  synth_lo_locked(void);
 void synth_ramp_by(unsigned u);        /* 3 kHz units per step */
+void synth_ramp_first(unsigned n);
 void synth_ramp_a(void);
 void synth_ramp_b(void);
 void synth_rx(int map);  /* map: every switch setting on PA6 only */ /* receiver search: both chips on, TX cabled to RX */

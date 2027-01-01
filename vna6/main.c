@@ -32,7 +32,7 @@ int main(void) {
     R32(0xE000ED14u)|=1u<<17;
     __asm__ volatile ("dsb sy\n isb sy" ::: "memory");
     uint32_t saved_error = diag.error;
-    diag.version=0x00000336; diag.heartbeat=0; diag.inverse=~0u;
+    diag.version=0x00000401; diag.heartbeat=0; diag.inverse=~0u;
     diag.magic=0x36414E56; diag.stage=1;
     diag.error = saved_error;   /* restore (startup may have preserved it) */
     /* Normal boot HSI at 64 MHz. No system clock tree changes. */

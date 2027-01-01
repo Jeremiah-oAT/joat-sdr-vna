@@ -179,23 +179,51 @@ static unsigned one(void) {
     while (!(R32(AD) & 4u)) if (CYC - w > 640u) break;
     return R32(AD + 0x40u) & 0xFFFFu;
 }
+static unsigned late, longest[2];
+unsigned adc_late(void) { return late; }
+unsigned adc_longest(unsigned part) { const unsigned v = longest[part]; longest[part] = 0; return v; }
+/* The receiver tone carries short upward spikes, about 140 counts, in one sample
+ * of eight to four, whatever U9 does: some switching supply on the board
+ * [measured 2026-12-31]. So each reading is a burst of five samples, and the two
+ * highest do not count. out gets twice the mean of the others. ramp: 0 = every
+ * 28 us, 1 = every 44 us with a step of U9 after the burst. */
 void adc_pairs(unsigned k, uint32_t *out, unsigned n, int ramp) {
     R32(AD + 0x1Cu) = 1u << in[k].ch;
     R32(AD + 0x30u) = (uint32_t)in[k].ch << 6;
     (void)R32(AD + 0x40u);
-    uint32_t t = CYC;
+    const uint32_t wait = ramp ? 64u * 44u : 64u * 28u;
+    uint32_t t = CYC, used;
     for (unsigned i = 0; i < n; i++) {
-        cmd(4u);
-        unsigned v = one();
-        if (ramp) synth_ramp_a();
+        unsigned sum = 0, top = 0, next = 0;
+        for (unsigned j = 0; j < 5u; j++) {
+            cmd(4u);
+            const unsigned v = one();
+            sum += v;
+            if (v > top) { next = top; top = v; } else if (v > next) next = v;
+        }
+        out[i] = (sum - top - next) * 2u / 3u;
+        used = CYC - t;
+        if (used > longest[0]) longest[0] = used;
+        if (ramp) { synth_ramp_a(); synth_ramp_b(); }
         tick();
-        while (CYC - t < 640u) (void)0;
-        t += 640u;
-        cmd(4u);
-        v += one();
-        if (ramp) synth_ramp_b();
-        out[i] = v;
-        while (CYC - t < 640u) (void)0;
-        t += 640u;
+        used = CYC - t;
+        if (used > longest[1]) longest[1] = used;
+        if (used > wait) { late++; t = CYC; continue; }
+        while (CYC - t < wait) (void)0;
+        t += wait;
     }
+}
+/* Single samples as fast as they come, two in a word. Returns ns from one to the next. */
+unsigned adc_fast(unsigned k, uint32_t *out, unsigned n) {
+    R32(AD + 0x1Cu) = 1u << in[k].ch;
+    R32(AD + 0x30u) = (uint32_t)in[k].ch << 6;
+    (void)R32(AD + 0x40u);
+    const uint32_t t = CYC;
+    for (unsigned i = 0; i < n; i++) {
+        cmd(4u); const unsigned v = one();
+        cmd(4u); out[i] = v | one() << 16;
+    }
+    const uint32_t used = CYC - t;
+    tick();
+    return used / (2u * n) * 1000u / 64u;
 }
